@@ -208,10 +208,12 @@ pub fn run_overlay(opts: ui::Options, t0: Instant) -> anyhow::Result<Option<ui::
     // The capture thread first, the host second: connecting, enumerating and opening
     // sessions is the long pole for the thumbnails, and the host's own connection
     // takes a millisecond it may as well spend in parallel.
-    let (app, out) = build_overlay(opts, t0);
+    let (app, out, worker) = build_overlay(opts, t0)?;
     let mut host = shell::Host::new()?;
     shell::tlog(t0, "ui ready, entering overlay");
-    host.show(app, t0)?;
+    let shown = host.show(app, t0);
+    worker.stop();
+    shown?;
     Ok(out.lock().unwrap().take())
 }
 
@@ -222,15 +224,22 @@ pub fn run_overlay_on(
     opts: ui::Options,
     t0: Instant,
 ) -> anyhow::Result<Option<ui::Selection>> {
-    let (app, out) = build_overlay(opts, t0);
+    let (app, out, worker) = build_overlay(opts, t0)?;
     shell::tlog(t0, "ui ready, entering overlay");
-    host.show(app, t0)?;
+    let shown = host.show(app, t0);
+    // Before the pick goes out: the daemon outlives the run, and so would the
+    // thread's capture sessions, ahead of whatever captures the pick next.
+    worker.stop();
+    shown?;
     Ok(out.lock().unwrap().take())
 }
 
 /// Spawn the capture thread and build the overlay it feeds, with the slot the picked
-/// source lands in.
-fn build_overlay(mut opts: ui::Options, t0: Instant) -> (ui::App, ui::Outcome) {
+/// source lands in and the handle that stops the thread once the overlay is down.
+fn build_overlay(
+    mut opts: ui::Options,
+    t0: Instant,
+) -> anyhow::Result<(ui::App, ui::Outcome, ui::CaptureWorker)> {
     // Before the overlay is up: once it holds the keyboard, no window has focus.
     let (order, focused) = opts.order.resolve();
     // The capture thread owns the window filter: it decides which windows exist at all,
@@ -244,7 +253,7 @@ fn build_overlay(mut opts: ui::Options, t0: Instant) -> (ui::App, ui::Outcome) {
     // reallocates in shm.
     let gpu_failed = Arc::new(AtomicBool::new(false));
     let flag = gpu_failed.clone();
-    std::thread::spawn(move || ui::capture_thread(tx, flag, order, filters));
+    let worker = ui::CaptureWorker::spawn(tx, flag, order, filters)?;
     shell::tlog(t0, "capture-thread spawned");
 
     let out: ui::Outcome = Arc::new(Mutex::new(None));
@@ -253,7 +262,7 @@ fn build_overlay(mut opts: ui::Options, t0: Instant) -> (ui::App, ui::Outcome) {
     config.report();
     let theme = config.theme().clone();
     let app = ui::App::new(rx, out.clone(), opts, focused, theme, layout, gpu_failed);
-    (app, out)
+    Ok((app, out, worker))
 }
 
 #[cfg(test)]

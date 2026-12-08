@@ -75,8 +75,11 @@ same engine, differing only in what they do with the pick. Two would warm two GP
 for it.
 
 **It captures nothing while it idles.** The capture thread is spawned for each overlay and
-dies with it — between two, the daemon holds a Wayland connection and a GPU context, and
-reads no window contents. What an overlay put on the GPU is freed when it closes, the
+stopped before the pick is answered: its sessions are closed, and the compositor has
+confirmed it, so the capture that starts on the pick — the portal's — never starts behind
+them (on wlroots, the first session on an output decides whether the cursor is painted for
+all of them). Between two overlays, the daemon holds a Wayland connection and a GPU
+context, and reads no window contents. What an overlay put on the GPU is freed when it closes, the
 imported window buffers included, so the daemon holds on to no window it is no longer
 showing. Idle it sits on a `poll()` and costs no CPU; of its resident memory, most is
 library pages shared with everything else drawing on screen, and about 40 MB is the warm

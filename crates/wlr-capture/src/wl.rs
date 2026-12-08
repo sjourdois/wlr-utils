@@ -20,6 +20,8 @@ use std::ffi::c_void;
 #[cfg(feature = "gpu")]
 use std::fs::File;
 use std::os::fd::{AsFd, OwnedFd};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use wayland_client::{
     Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop,
@@ -27,6 +29,7 @@ use wayland_client::{
     globals::{GlobalList, GlobalListContents, registry_queue_init},
     protocol::{
         wl_buffer::WlBuffer,
+        wl_callback::{self, WlCallback},
         wl_output::{self, Transform, WlOutput},
         wl_registry::WlRegistry,
         wl_seat::WlSeat,
@@ -807,6 +810,7 @@ struct State {
 /// A Wayland client that enumerates capturable toplevels and outputs and drives
 /// their capture sessions, over `ext-image-copy-capture` or `zwlr-screencopy`.
 pub struct Client {
+    conn: Connection,
     queue: EventQueue<State>,
     qh: QueueHandle<State>,
     state: State,
@@ -827,6 +831,9 @@ pub struct Client {
     /// Off by default: a screenshot should show the screen, not where the pointer
     /// happened to rest. Read when a session is opened, so it must be set before.
     paint_cursors: bool,
+    /// A descriptor that cuts every wait short once it is readable; see
+    /// [`Client::set_interrupt`].
+    interrupt: Option<Arc<OwnedFd>>,
 }
 
 impl Client {
@@ -945,6 +952,7 @@ impl Client {
         }
 
         Ok(Self {
+            conn,
             queue,
             qh,
             state,
@@ -955,7 +963,16 @@ impl Client {
             gpu_disabled: GPU_DISABLED.load(std::sync::atomic::Ordering::Relaxed)
                 || std::env::var_os("WLR_NO_GPU").is_some(),
             paint_cursors: false,
+            interrupt: None,
         })
+    }
+
+    /// Have every wait return as soon as `fd` is readable, so the thread driving
+    /// this client can be told to stop without waiting out a round. The descriptor
+    /// is only polled, never read: once raised it stays raised, and every later
+    /// [`Client::poll`] comes back at once.
+    pub fn set_interrupt(&mut self, fd: OwnedFd) {
+        self.interrupt = Some(Arc::new(fd));
     }
 
     /// Ask the compositor to composite the mouse cursor into captured frames.
@@ -1235,7 +1252,7 @@ impl Client {
         loop {
             self.arm_sessions();
             let remaining = deadline.saturating_duration_since(Instant::now());
-            let _ = self.dispatch_timeout(remaining);
+            let interrupted = matches!(self.dispatch_timeout(remaining), Ok(Wait::Interrupted));
             // A screencopy capture is armed in two steps — create the frame, then
             // copy into it once the compositor has described the buffer it wants —
             // so go round again and let both happen inside one `poll` rather than
@@ -1246,7 +1263,7 @@ impl Client {
                 .sessions
                 .values()
                 .any(|d| d.awaiting_copy && !d.stopped);
-            if !pending_copy || remaining.is_zero() {
+            if interrupted || !pending_copy || remaining.is_zero() {
                 break;
             }
         }
@@ -1408,49 +1425,98 @@ impl Client {
 
     /// Dispatch Wayland events for at most `budget`, returning early once the fd
     /// goes quiet. Mirrors the crate's `blocking_read` but with a `poll` timeout
-    /// so a desktop with no damage doesn't block us forever.
-    fn dispatch_timeout(&mut self, budget: Duration) -> Result<()> {
+    /// so a desktop with no damage doesn't block us forever. Returns
+    /// [`Wait::Interrupted`] as soon as the interrupt descriptor is raised.
+    fn dispatch_timeout(&mut self, budget: Duration) -> Result<Wait> {
+        let deadline = Instant::now() + budget;
+        let interrupt = self.interrupt.clone();
+        loop {
+            match self.dispatch_once(deadline, interrupt.as_deref())? {
+                Wait::Events => continue,
+                done => return Ok(done),
+            }
+        }
+    }
+
+    /// Flush, then wait until `deadline` for events and dispatch them, once. Comes
+    /// back with [`Wait::Events`] after dispatching, [`Wait::Elapsed`] when nothing
+    /// came, and [`Wait::Interrupted`] when `interrupt` is readable.
+    fn dispatch_once(&mut self, deadline: Instant, interrupt: Option<&OwnedFd>) -> Result<Wait> {
         self.queue
             .dispatch_pending(&mut self.state)
             .context("Wayland dispatch")?;
         self.queue.flush().context("Wayland flush")?;
-        let deadline = Instant::now() + budget;
         loop {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
-                break;
+                return Ok(Wait::Elapsed);
             }
             let Some(guard) = self.queue.prepare_read() else {
                 // Events already queued: dispatch them and re-check.
                 self.queue
                     .dispatch_pending(&mut self.state)
                     .context("Wayland dispatch")?;
-                continue;
+                return Ok(Wait::Events);
             };
             let ts = Timespec {
                 tv_sec: remaining.as_secs() as _,
                 tv_nsec: remaining.subsec_nanos() as _,
             };
-            // Scope the borrowed fd so it is released before `guard.read()` (which
-            // consumes the guard).
+            // Scope the borrowed fds so they are released before `guard.read()`
+            // (which consumes the guard).
             let poll_res = {
                 let fd = guard.connection_fd();
-                let mut fds = [PollFd::new(&fd, PollFlags::IN | PollFlags::ERR)];
-                rustix::event::poll(&mut fds, Some(&ts))
+                let mut fds = vec![PollFd::new(&fd, PollFlags::IN | PollFlags::ERR)];
+                if let Some(i) = interrupt {
+                    fds.push(PollFd::new(i, PollFlags::IN));
+                }
+                rustix::event::poll(&mut fds, Some(&ts)).map(|n| {
+                    let interrupted = fds.get(1).is_some_and(|f| !f.revents().is_empty());
+                    let readable = !fds[0].revents().is_empty();
+                    (n, readable, interrupted)
+                })
             };
             match poll_res {
-                Ok(0) => break, // timeout: no events within the budget
-                Ok(_) => {
-                    guard.read().context("reading Wayland events")?;
-                    self.queue
-                        .dispatch_pending(&mut self.state)
-                        .context("Wayland dispatch")?;
+                Ok((0, _, _)) => return Ok(Wait::Elapsed),
+                Ok((_, readable, interrupted)) => {
+                    if readable {
+                        guard.read().context("reading Wayland events")?;
+                        self.queue
+                            .dispatch_pending(&mut self.state)
+                            .context("Wayland dispatch")?;
+                    }
+                    return Ok(if interrupted {
+                        Wait::Interrupted
+                    } else {
+                        Wait::Events
+                    });
                 }
                 Err(rustix::io::Errno::INTR) => continue,
                 Err(e) => return Err(CaptureError::msg(format!("poll: {e}"))),
             }
         }
-        Ok(())
+    }
+
+    /// Close every open session and wait, up to `budget`, until the compositor has
+    /// handled the requests. A capture source shared with other clients is only
+    /// released once it has, and on wlroots the first session of an output decides
+    /// for every later one whether the cursor is painted: returning sooner would
+    /// let a capture opened right afterwards, by another client, start behind ours.
+    /// Returns whether the compositor confirmed in time.
+    pub fn close_all_sessions(&mut self, budget: Duration) -> bool {
+        for id in self.open.keys().copied().collect::<Vec<_>>() {
+            self.close_session(&id);
+        }
+        let done = Arc::new(AtomicBool::new(false));
+        let _callback = self.conn.display().sync(&self.qh, done.clone());
+        let deadline = Instant::now() + budget;
+        while !done.load(Ordering::Relaxed) {
+            match self.dispatch_once(deadline, None) {
+                Ok(Wait::Events) => {}
+                Ok(_) | Err(_) => break,
+            }
+        }
+        done.load(Ordering::Relaxed)
     }
 
     /// Ensure the session has a usable buffer, (re)allocating only when it is
@@ -2444,6 +2510,33 @@ impl State {
             have_xdg: false,
         });
         self.outputs.last_mut().unwrap()
+    }
+}
+
+/// How a wait for Wayland events ended.
+enum Wait {
+    /// Events came and were dispatched.
+    Events,
+    /// The deadline passed.
+    Elapsed,
+    /// The client's interrupt descriptor was raised.
+    Interrupted,
+}
+
+/// A `wl_display.sync` answer: the flag is raised once the compositor has handled
+/// every request sent before it.
+impl Dispatch<WlCallback, Arc<AtomicBool>> for State {
+    fn event(
+        _: &mut Self,
+        _: &WlCallback,
+        event: wl_callback::Event,
+        done: &Arc<AtomicBool>,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_callback::Event::Done { .. } = event {
+            done.store(true, Ordering::Relaxed);
+        }
     }
 }
 

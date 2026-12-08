@@ -9,8 +9,9 @@ use crate::layout::Layout;
 use crate::tr;
 use std::cmp;
 use std::collections::{HashMap, HashSet};
+use std::os::fd::{AsFd, OwnedFd};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use wlr_capture::capture::WindowFilter;
@@ -507,15 +508,16 @@ enum Capturable {
 ///
 /// Toplevels with an empty app-id are captured but marked `is_system`, so the UI
 /// can hide them by default and reveal them on demand. The loop exits when the UI
-/// drops the channel.
+/// drops the channel or `stop` is raised, and closes every session on the way out.
 ///
 /// `filters` narrows the window list here, before any session is opened, so a window
 /// left out costs neither a capture nor a thumbnail.
-pub(crate) fn capture_thread(
+fn capture_thread(
     tx: Sender<Msg>,
     gpu_failed: Arc<AtomicBool>,
     order: WindowOrder,
-    mut filters: WindowFilters,
+    filters: WindowFilters,
+    stop: OwnedFd,
 ) {
     let mut client = match wl::Client::connect() {
         Ok(c) => c,
@@ -524,7 +526,82 @@ pub(crate) fn capture_thread(
             return;
         }
     };
+    let Ok(interrupt) = stop.try_clone() else {
+        return;
+    };
+    client.set_interrupt(interrupt);
+    capture_rounds(&mut client, &tx, &gpu_failed, order, filters, &stop);
+    client.close_all_sessions(CLOSE_BUDGET);
+}
 
+/// How long the capture thread waits for the compositor to confirm its sessions are
+/// gone. It answers within a frame or two; the bound only matters when it is stuck.
+const CLOSE_BUDGET: Duration = Duration::from_millis(250);
+
+/// How long [`CaptureWorker::stop`] waits for the capture thread: the round it is in
+/// is cut short, so this covers closing the sessions and nothing more.
+const STOP_BUDGET: Duration = Duration::from_millis(500);
+
+/// Whether `stop` has been raised; it is polled, never read, so it stays raised.
+fn raised(stop: &OwnedFd) -> bool {
+    let mut fds = [rustix::event::PollFd::new(
+        stop,
+        rustix::event::PollFlags::IN,
+    )];
+    rustix::event::poll(
+        &mut fds,
+        Some(&rustix::event::Timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        }),
+    )
+    .is_ok_and(|n| n > 0)
+}
+
+/// The capture thread feeding one overlay, and the means to end it.
+pub(crate) struct CaptureWorker {
+    stop: OwnedFd,
+    /// Disconnects when the thread has returned, sessions closed.
+    finished: Receiver<()>,
+}
+
+impl CaptureWorker {
+    /// Start capturing for an overlay: sources and frames arrive on `tx`.
+    pub(crate) fn spawn(
+        tx: Sender<Msg>,
+        gpu_failed: Arc<AtomicBool>,
+        order: WindowOrder,
+        filters: WindowFilters,
+    ) -> std::io::Result<Self> {
+        let stop = rustix::event::eventfd(0, rustix::event::EventfdFlags::NONBLOCK)?;
+        let thread_stop = stop.try_clone()?;
+        let (done, finished) = mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            let _done = done;
+            capture_thread(tx, gpu_failed, order, filters, thread_stop);
+        });
+        Ok(CaptureWorker { stop, finished })
+    }
+
+    /// End the thread and wait, boundedly, until the compositor has dropped its
+    /// sessions. Whoever captures next — the portal the picked source goes to —
+    /// must not start behind them: on wlroots the first session of an output
+    /// decides whether the cursor is painted for all of them.
+    pub(crate) fn stop(self) {
+        let _ = rustix::io::write(self.stop.as_fd(), &1u64.to_ne_bytes());
+        let _ = self.finished.recv_timeout(STOP_BUDGET);
+    }
+}
+
+/// The capture loop proper; see [`capture_thread`].
+fn capture_rounds(
+    client: &mut wl::Client,
+    tx: &Sender<Msg>,
+    gpu_failed: &AtomicBool,
+    order: WindowOrder,
+    mut filters: WindowFilters,
+    stop: &OwnedFd,
+) {
     // Per-source bookkeeping that must persist across rounds.
     let mut sessions: HashMap<String, wl::SessionId> = HashMap::new(); // source key -> session
     let mut by_id: HashMap<wl::SessionId, String> = HashMap::new(); // reverse, to label frames
@@ -537,6 +614,9 @@ pub(crate) fn capture_thread(
     let mut via_shm = client.gpu_disabled();
 
     'outer: loop {
+        if raised(stop) {
+            break;
+        }
         // Pick up newly-opened / closed windows since the last round.
         if client.refresh().is_err() {
             break;

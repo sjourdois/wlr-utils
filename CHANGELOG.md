@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/), and this project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Fixed
+
+- **A screen share picked through `wlr-overlayd` shows the cursor again**: the
+  thumbnails' capture sessions are closed before the pick goes out, instead of
+  outliving it in the daemon. Reported by ArijanJ (#28).
+
 ## 1.12.0 — 2026-11-20
 
 ### Added
