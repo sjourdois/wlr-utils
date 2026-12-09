@@ -4,13 +4,16 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/), and this project adheres to
 [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 1.12.1 — 2026-12-09
 
 ### Fixed
 
-- **A screen share picked through `wlr-overlayd` shows the cursor again**: the
-  thumbnails' capture sessions are closed before the pick goes out, instead of
-  outliving it in the daemon. Reported by ArijanJ (#28).
+- A screen share picked through `wlr-overlayd` shows the cursor again.
+
+### Changed
+
+- Dependency refresh: egui/egui_glow 0.38, resvg 0.51, edgefirst-egl 0.42; built with
+  Rust 1.100.1.
 
 ## 1.12.0 — 2026-11-20
 
