@@ -119,7 +119,7 @@ impl Content {
         if let Some(t) = self.native {
             return Some(t);
         }
-        self.tex.as_ref().map(|t| (t.id(), t.size_vec2()))
+        self.tex.as_ref().map(|t| (t.id(), t.resolution_vec2()))
     }
 
     /// Paint one frame into the surface-sized area.
@@ -156,7 +156,7 @@ impl Content {
                     let draw = egui::Rect::from_center_size(full.center(), src * scale);
                     p.image(id, draw, uv, tint);
                 } else if let Some(icon) = &self.icon {
-                    let isz = icon.size_vec2();
+                    let isz = icon.resolution_vec2();
                     let scale = (full.width() / isz.x).min(full.height() / isz.y).min(1.0);
                     let draw = egui::Rect::from_center_size(full.center(), isz * scale);
                     p.image(

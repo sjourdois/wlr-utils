@@ -1515,7 +1515,9 @@ impl App {
         if let Some(&(id, size)) = self.native.get(key) {
             return Some((id, size));
         }
-        self.textures.get(key).map(|t| (t.id(), t.size_vec2()))
+        self.textures
+            .get(key)
+            .map(|t| (t.id(), t.resolution_vec2()))
     }
 
     /// Whether this source's preview will never arrive, so the tile should say so
@@ -2184,7 +2186,7 @@ impl App {
                 egui::pos2(rect.left() + 4.0, rect.bottom() - bsz - 4.0),
                 egui::vec2(bsz, bsz),
             );
-            let isz = ic.size_vec2();
+            let isz = ic.resolution_vec2();
             let sc = (brect.width() / isz.x).min(brect.height() / isz.y);
             let bd = egui::Rect::from_center_size(brect.center(), isz * sc);
             p.image(ic.id(), bd, full, egui::Color32::WHITE);
@@ -2228,7 +2230,7 @@ impl App {
         if !s.is_window {
             draw_monitor_glyph(p, rect, t.screen_accent.gamma_multiply(a));
         } else if let Some(ic) = self.icons.get(&s.key) {
-            let sz = ic.size_vec2();
+            let sz = ic.resolution_vec2();
             let scale = (rect.width() / sz.x).min(rect.height() / sz.y);
             p.image(
                 ic.id(),
@@ -2247,7 +2249,7 @@ impl App {
         let full = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
         let p = ui.painter();
         if let Some(ic) = self.icons.get(&s.key) {
-            let sz = ic.size_vec2();
+            let sz = ic.resolution_vec2();
             let scale = (rect.width() / sz.x).min(rect.height() / sz.y);
             let d = egui::Rect::from_center_size(rect.center(), sz * scale);
             p.image(ic.id(), d, full, egui::Color32::WHITE);

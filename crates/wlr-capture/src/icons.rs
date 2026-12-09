@@ -235,7 +235,12 @@ fn load_raster(path: &Path, size: u32) -> Option<(u32, u32, Vec<u8>)> {
 fn load_svg(path: &Path, size: u32) -> Option<(u32, u32, Vec<u8>)> {
     use resvg::{tiny_skia, usvg};
     let data = std::fs::read(path).ok()?;
-    let tree = usvg::Tree::from_data(&data, &usvg::Options::default()).ok()?;
+    let tree = usvg::Tree::from_data(
+        &data,
+        &usvg::Options::default(),
+        &usvg::Resolvers::default(),
+    )
+    .ok()?;
     let ts = tree.size();
     let scale = (size as f32 / ts.width()).min(size as f32 / ts.height());
     let w = ((ts.width() * scale).round() as u32).max(1);
