@@ -334,7 +334,7 @@ dependencies = [
  "regex",
  "rustc-hash 2.1.5",
  "shlex 2.0.1",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -3188,7 +3188,7 @@ dependencies = [
 
 [[package]]
 name = "wlr-capture"
-version = "1.12.1"
+version = "1.12.2"
 dependencies = [
  "edgefirst-egl",
  "egui",
@@ -3218,7 +3218,7 @@ dependencies = [
 
 [[package]]
 name = "wlr-chooser"
-version = "1.12.1"
+version = "1.12.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -3241,7 +3241,7 @@ dependencies = [
 
 [[package]]
 name = "wlr-config"
-version = "1.12.1"
+version = "1.12.2"
 dependencies = [
  "ecolor",
  "rust-embed",
@@ -3255,7 +3255,7 @@ dependencies = [
 
 [[package]]
 name = "wlr-draw"
-version = "1.12.1"
+version = "1.12.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -3277,7 +3277,7 @@ dependencies = [
 
 [[package]]
 name = "wlr-i18n"
-version = "1.12.1"
+version = "1.12.2"
 dependencies = [
  "i18n-embed",
  "rust-embed",
@@ -3286,7 +3286,7 @@ dependencies = [
 
 [[package]]
 name = "wlr-peek"
-version = "1.12.1"
+version = "1.12.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -3301,7 +3301,7 @@ dependencies = [
 
 [[package]]
 name = "wlr-shot"
-version = "1.12.1"
+version = "1.12.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -3316,7 +3316,7 @@ dependencies = [
 
 [[package]]
 name = "wlr-utils"
-version = "1.12.1"
+version = "1.12.2"
 dependencies = [
  "anyhow",
  "wlr-chooser",

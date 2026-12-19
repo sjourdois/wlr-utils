@@ -4,6 +4,12 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/), and this project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## 1.12.2 — 2026-12-19
+
+### Changed
+
+- Dependency refresh: egui/egui_glow 0.38.1, edgefirst-egl 0.42.1.
+
 ## 1.12.1 — 2026-12-09
 
 ### Fixed
