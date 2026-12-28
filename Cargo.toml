@@ -48,7 +48,7 @@ wayland-protocols = { version = "0.32", features = ["staging", "client"] }
 wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
 wayland-scanner = "0.31"
 wayland-backend = "0.3"
-rustix = { version = "1.1.6", features = ["fs", "mm", "event", "process"] }
+rustix = { version = "1.1.7", features = ["fs", "mm", "event", "process"] }
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 i18n-embed = { version = "0.16.0", features = ["fluent-system", "desktop-requester"] }
 rust-embed = "8.14.0"
@@ -86,7 +86,7 @@ tempfile = "3"
 # no new system dependency (libxkbcommon is required either way).
 xkbcommon = "0.9"
 # SIGHUP handler that wakes wlr-draw's event loop to reload its configuration.
-signal-hook = { version = "0.4.6", default-features = false }
+signal-hook = { version = "0.4.7", default-features = false }
 
 [profile.release]
 opt-level = 2

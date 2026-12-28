@@ -55,11 +55,11 @@ wayland-client.workspace = true
 # this crate hand-dispatches the protocol directly, the same way wlr-capture's wl.rs
 # hand-dispatches zwlr-foreign-toplevel / image-copy-capture.
 wayland-protocols.workspace = true
-# StatusNotifierItem tray (the `tray` feature). 0.3+ is async (zbus 5); use its
-# `blocking` API over the `async-io` backend so the calloop daemon stays synchronous.
-ksni = { version = "0.3", optional = true, default-features = false, features = [
+# StatusNotifierItem tray (the `tray` feature). ksni is async (zbus); use its
+# `blocking` API over the `zruntime` backend so the calloop daemon stays synchronous.
+ksni = { version = "0.4", optional = true, default-features = false, features = [
     "blocking",
-    "async-io",
+    "zruntime",
 ] }
 
 # Generates the English fallback table for the `--no-default-features` (no-Fluent) build.

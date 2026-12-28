@@ -51,8 +51,9 @@ anyhow.workspace = true
 # Single-instance advisory lock (flock) for `mirror --window`.
 rustix.workspace = true
 clap.workspace = true
-# Tesseract OCR binding (the `ocr` feature). Links libtesseract + libleptonica.
-leptess = { version = "0.14", optional = true }
+# Tesseract OCR binding (the `ocr` feature). Links libtesseract + libleptonica. Its default
+# `tesseract_5_2` feature would raise the floor above Ubuntu 22.04's Tesseract 4.1.
+leptess = { version = "0.18", optional = true, default-features = false }
 # PNG encoding of a capture to feed Tesseract (`set_image_from_mem`).
 image = { workspace = true, optional = true }
 

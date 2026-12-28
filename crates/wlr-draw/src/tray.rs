@@ -17,7 +17,7 @@ use crate::overlay::HelpRow;
 use crate::proto::Cmd;
 use crate::tr;
 use ksni::blocking::{Handle, TrayMethods};
-use ksni::menu::{StandardItem, SubMenu};
+use ksni::menu::{StandardItem, Submenu};
 use ksni::{Icon, MenuItem, ToolTip, Tray};
 use smithay_client_toolkit::reexports::calloop::channel::Sender;
 
@@ -64,7 +64,7 @@ impl Tray for DrawTray {
         }
     }
 
-    fn activate(&mut self, _x: i32, _y: i32) {
+    fn activate(&mut self, _x: i32, _y: i32, _xdg_token: Option<String>) {
         let _ = self.tx.send(Cmd::Toggle.into());
     }
 
@@ -72,7 +72,7 @@ impl Tray for DrawTray {
         vec![
             StandardItem {
                 label: tr!("tray-toggle"),
-                activate: Box::new(|t: &mut DrawTray| {
+                activate: Box::new(|t: &mut DrawTray, _xdg_token| {
                     let _ = t.tx.send(Cmd::Toggle.into());
                 }),
                 ..Default::default()
@@ -80,7 +80,7 @@ impl Tray for DrawTray {
             .into(),
             StandardItem {
                 label: tr!("tray-clear"),
-                activate: Box::new(|t: &mut DrawTray| {
+                activate: Box::new(|t: &mut DrawTray, _xdg_token| {
                     let _ = t.tx.send(Cmd::Clear.into());
                 }),
                 ..Default::default()
@@ -88,14 +88,14 @@ impl Tray for DrawTray {
             .into(),
             StandardItem {
                 label: tr!("tray-undo"),
-                activate: Box::new(|t: &mut DrawTray| {
+                activate: Box::new(|t: &mut DrawTray, _xdg_token| {
                     let _ = t.tx.send(Cmd::Undo.into());
                 }),
                 ..Default::default()
             }
             .into(),
             MenuItem::Separator,
-            SubMenu {
+            Submenu {
                 label: tr!("tray-shortcuts"),
                 submenu: shortcut_items(&self.shortcuts),
                 ..Default::default()
@@ -111,7 +111,7 @@ impl Tray for DrawTray {
                     if self.autostart { "☑" } else { "☐" },
                     tr!("tray-autostart")
                 ),
-                activate: Box::new(|t: &mut DrawTray| {
+                activate: Box::new(|t: &mut DrawTray, _xdg_token| {
                     let want = !t.autostart;
                     // The toggle is a filesystem op (write / remove the desktop entry);
                     // only flip the state if it actually took effect.
@@ -126,7 +126,7 @@ impl Tray for DrawTray {
             MenuItem::Separator,
             StandardItem {
                 label: tr!("tray-quit"),
-                activate: Box::new(|t: &mut DrawTray| {
+                activate: Box::new(|t: &mut DrawTray, _xdg_token| {
                     let _ = t.tx.send(Cmd::Quit.into());
                 }),
                 ..Default::default()
