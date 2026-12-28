@@ -4,12 +4,16 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/), and this project adheres to
 [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 1.12.3 — 2026-12-28
 
 ### Fixed
 
 - Overlays draw their text again when fontconfig finds no font (no CJK font installed and
-  no `font` set, or libfontconfig not loadable).
+  no `font` set, or libfontconfig not loadable) (#29).
+
+### Changed
+
+- Dependency refresh: ksni 0.4 (zbus 6), leptess 0.18; built with Rust 1.101.
 
 ## 1.12.2 — 2026-12-19
 
