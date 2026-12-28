@@ -37,7 +37,8 @@ repository = "https://github.com/sjourdois/wlr-utils"
 # Centralised dependency versions; crates opt in with `dep.workspace = true`.
 [workspace.dependencies]
 anyhow = "1"
-egui = "0.38"
+# The embedded fonts, the ones drawn with when fontconfig finds none.
+egui = { version = "0.38", features = ["default_fonts"] }
 # egui's colour type on its own, for the theme in wlr-config: must match egui's version,
 # so both crates name the same `Color32`.
 ecolor = "0.38"
