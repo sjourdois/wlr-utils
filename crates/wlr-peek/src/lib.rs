@@ -8,6 +8,7 @@
 use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use wlr_capture::capture::{self, DEFAULT_BUDGET};
+use wlr_capture::loupe::ColorFormat;
 use wlr_capture::overlay;
 use wlr_capture::wl::{self, Region};
 
@@ -100,6 +101,16 @@ enum Format {
     Plain,
 }
 
+impl From<Format> for ColorFormat {
+    fn from(f: Format) -> Self {
+        match f {
+            Format::Hex => ColorFormat::Hex,
+            Format::Rgb => ColorFormat::Rgb,
+            Format::Plain => ColorFormat::Plain,
+        }
+    }
+}
+
 pub fn main() {
     crate::i18n::init();
     wlr_config::set_migrate_command("wlr-peek migrate-config");
@@ -158,7 +169,7 @@ fn color(args: ColorArgs) -> Result<()> {
 
     let px = capture::composite(&caps, Region { x, y, w: 1, h: 1 }).context("reading pixel")?;
     let [r, g, b, _] = px.pixel(0, 0).context("pixel off-screen")?;
-    let text = format_color(args.format, r, g, b);
+    let text = ColorFormat::from(args.format).format([r, g, b]);
 
     if args.clipboard {
         copy_text(text, args.clipboard_foreground).context("copying to clipboard")?;
@@ -630,15 +641,6 @@ fn resolve_window(identifier: &str) -> (String, Option<(u32, u32, Vec<u8>)>) {
     let icon =
         wlr_capture::icons::resolve(&t.app_id).and_then(|p| wlr_capture::icons::load(&p, 64));
     (label, icon)
-}
-
-/// Render a colour in the requested format.
-fn format_color(fmt: Format, r: u8, g: u8, b: u8) -> String {
-    match fmt {
-        Format::Hex => format!("#{r:02X}{g:02X}{b:02X}"),
-        Format::Rgb => format!("rgb({r}, {g}, {b})"),
-        Format::Plain => format!("{r} {g} {b}"),
-    }
 }
 
 /// Put `text` on the Wayland clipboard (as UTF-8 text). Unless `foreground`, detach a
@@ -1357,13 +1359,6 @@ use watch_impl::{WatchArgs, watch};
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn format_color_variants() {
-        assert_eq!(format_color(Format::Hex, 0x4d, 0x9a, 0xff), "#4D9AFF");
-        assert_eq!(format_color(Format::Rgb, 77, 154, 255), "rgb(77, 154, 255)");
-        assert_eq!(format_color(Format::Plain, 0, 128, 255), "0 128 255");
-    }
 
     #[cfg(feature = "ocr")]
     #[test]

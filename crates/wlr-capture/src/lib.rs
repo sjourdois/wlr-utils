@@ -42,6 +42,7 @@
 //! Behind the `toolkit` feature (on by default) — the egui/EGL overlay toolkit:
 //! - [`render`]: egui → `egui_glow` rendering on an EGL context bound to a surface.
 //! - `icons` / `theme`: shared overlay UI helpers.
+//! - [`loupe`]: the colour picker's loupe, shared by `wlr-peek color` and `wlr-draw`.
 //!
 //! Consumers (`wlr-chooser`, `wlr-peek`, …) build their own windowing host on top
 //! and reuse this engine for the heavy lifting; a future headless recorder can use
@@ -127,6 +128,9 @@ pub mod audio;
 #[cfg(feature = "toolkit")]
 #[cfg_attr(docsrs, doc(cfg(feature = "toolkit")))]
 pub mod icons;
+#[cfg(feature = "toolkit")]
+#[cfg_attr(docsrs, doc(cfg(feature = "toolkit")))]
+pub mod loupe;
 #[cfg(feature = "toolkit")]
 #[cfg_attr(docsrs, doc(cfg(feature = "toolkit")))]
 pub mod render;

@@ -65,6 +65,8 @@ The reusable bricks plus the overlay UI helpers they share:
 - **`theme` / `icons`** *(toolkit)* — applying the theme `wlr-config` reads to egui, and
   `.desktop`/icon-theme app-icon resolution. On-screen text is passed in by the caller;
   each tool crate owns its own Fluent catalog via the `wlr-i18n` crate.
+- **`loupe`** *(toolkit)* — the colour picker's crosshair, magnifier and hex readout over
+  a frozen capture, painted the same by `wlr-peek color` and `wlr-draw`'s eyedropper.
 
 ## Status
 
@@ -77,7 +79,7 @@ the typed `CaptureError` and `paths`) plus opt-in features. On by default: `gpu`
 
 - **`gpu`** — the zero-copy dma-buf *capture* path (pulls `gbm`); without it a pure-CPU
   shm build (no `libgbm`). The `gl` dma-buf import + readback is built either way.
-- **`toolkit`** — the egui/EGL overlay UI (`render` + `theme`/`icons`); drop it
+- **`toolkit`** — the egui/EGL overlay UI (`render` + `theme`/`icons` + `loupe`); drop it
   (`--no-default-features`) for a headless build that only captures and reads back —
   no `egui`/`resvg`/`fontconfig`.
 - Off by default: **`compose`** (source→image), **`focus`** (compositor IPC),

@@ -282,10 +282,8 @@ fn draw_region_overlay(
         });
 }
 
-/// Paint the colour-picker surface: the true-colour frozen image, a crosshair, and a
-/// magnifying loupe around the cursor showing individual pixels plus the hex value of
-/// the one under the centre. The loupe samples `frozen` (RGBA) directly so the zoom
-/// is pixel-exact regardless of the backdrop texture's filtering.
+/// Paint one surface of the colour picker: the frozen image and, on the surface holding
+/// the cursor, the [`loupe`](crate::loupe).
 #[allow(clippy::too_many_arguments)]
 fn draw_point_overlay(
     ui: &mut egui::Ui,
@@ -311,112 +309,14 @@ fn draw_point_overlay(
                 p.image(img.id(), screen, full_uv, egui::Color32::WHITE);
             }
             let Some((gx, gy)) = pointer else { return };
-            let (cx, cy) = (gx as f32 - lx as f32, gy as f32 - ly as f32);
-            if !((0.0..=w).contains(&cx) && (0.0..=h).contains(&cy)) {
-                return;
-            }
-
-            // Map the cursor (local logical points) to a frozen image pixel, then a
-            // sampler over the surrounding pixels.
-            let px = ((cx / w) * img_w as f32).floor() as isize;
-            let py = ((cy / h) * img_h as f32).floor() as isize;
-            let sample = |ix: isize, iy: isize| -> Option<egui::Color32> {
-                if ix < 0 || iy < 0 || ix >= img_w as isize || iy >= img_h as isize {
-                    return None;
-                }
-                let idx = ((iy as usize) * img_w + ix as usize) * 4;
-                frozen
-                    .get(idx..idx + 3)
-                    .map(|c| egui::Color32::from_rgb(c[0], c[1], c[2]))
+            let still = crate::loupe::Still {
+                rgba: frozen,
+                width: img_w,
+                height: img_h,
+                surface: egui::vec2(w, h),
             };
-
-            // Crosshair across the whole surface.
-            let col = Theme::with_alpha(t.text, 120);
-            p.line_segment(
-                [egui::pos2(0.0, cy), egui::pos2(w, cy)],
-                egui::Stroke::new(1.0, col),
-            );
-            p.line_segment(
-                [egui::pos2(cx, 0.0), egui::pos2(cx, h)],
-                egui::Stroke::new(1.0, col),
-            );
-
-            // Loupe: a (2R+1)² grid of source pixels magnified to Z×Z squares,
-            // offset from the cursor and flipped to stay on-screen.
-            const R: isize = 6;
-            const Z: f32 = 11.0;
-            let loupe = (2 * R + 1) as f32 * Z;
-            let mut origin = egui::pos2(cx + 20.0, cy + 20.0);
-            if origin.x + loupe > w {
-                origin.x = cx - 20.0 - loupe;
-            }
-            if origin.y + loupe + 26.0 > h {
-                origin.y = cy - 20.0 - loupe - 26.0;
-            }
-            origin.x = origin.x.clamp(2.0, (w - loupe).max(2.0));
-            origin.y = origin.y.clamp(2.0, (h - loupe - 26.0).max(2.0));
-
-            let frame = egui::Rect::from_min_size(origin, egui::vec2(loupe, loupe));
-            p.rect_filled(
-                frame.expand(3.0),
-                t.radius(4.0),
-                Theme::with_alpha(t.card, 220),
-            );
-            for dy in -R..=R {
-                for dx in -R..=R {
-                    let c = sample(px + dx, py + dy).unwrap_or(t.thumb);
-                    let cell = egui::Rect::from_min_size(
-                        origin + egui::vec2((dx + R) as f32 * Z, (dy + R) as f32 * Z),
-                        egui::vec2(Z, Z),
-                    );
-                    p.rect_filled(cell, 0.0, c);
-                }
-            }
-            // Outline the centre cell (the pixel that will be picked).
-            let centre = egui::Rect::from_min_size(
-                origin + egui::vec2(R as f32 * Z, R as f32 * Z),
-                egui::vec2(Z, Z),
-            );
-            p.rect_stroke(
-                centre,
-                0.0,
-                egui::Stroke::new(1.5, t.accent),
-                egui::StrokeKind::Outside,
-            );
-
-            // Hex readout + colour swatch under the loupe.
-            if let Some(c) = sample(px, py) {
-                let hex = format!("#{:02X}{:02X}{:02X}", c.r(), c.g(), c.b());
-                let at = egui::pos2(origin.x, origin.y + loupe + 4.0);
-                let galley =
-                    p.layout_no_wrap(hex, egui::FontId::monospace(t.text_size(15.0)), t.text);
-                let bg = egui::Rect::from_min_size(
-                    at - egui::vec2(4.0, 2.0),
-                    galley.size() + egui::vec2(30.0, 6.0),
-                );
-                p.rect_filled(bg, t.radius(4.0), Theme::with_alpha(t.card, 220));
-                let sw = egui::Rect::from_min_size(
-                    egui::pos2(bg.max.x - 20.0, bg.min.y + 3.0),
-                    egui::vec2(14.0, bg.height() - 6.0),
-                );
-                p.rect_filled(sw, t.radius(2.0), c);
-                p.galley(at, galley, t.text);
-
-                // Hint below the readout.
-                let hint_colour = Theme::with_alpha(t.text, 200);
-                let hint = p.layout_no_wrap(
-                    hint.to_owned(),
-                    egui::FontId::proportional(t.text_size(12.0)),
-                    hint_colour,
-                );
-                let hat = egui::pos2(bg.min.x + 2.0, bg.max.y + 4.0);
-                let hbg = egui::Rect::from_min_size(
-                    hat - egui::vec2(4.0, 2.0),
-                    hint.size() + egui::vec2(8.0, 4.0),
-                );
-                p.rect_filled(hbg, t.radius(4.0), Theme::with_alpha(t.card, 200));
-                p.galley(hat, hint, hint_colour);
-            }
+            let cursor = egui::pos2(gx as f32 - lx as f32, gy as f32 - ly as f32);
+            crate::loupe::paint(p, t, still, cursor, hint);
         });
 }
 

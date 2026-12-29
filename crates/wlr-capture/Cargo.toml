@@ -114,7 +114,7 @@ audio = ["video", "dep:pipewire"]
 # dep — libavdevice ships with FFmpeg). Off by default: PipeWire is universal today, so
 # this is only for the rare PipeWire-less host. Tried after the native PipeWire path.
 audio-fallback = ["audio", "ffmpeg-next/device"]
-# The egui/EGL overlay toolkit (`render` + `theme`/`icons`). On by default; disable it
+# The egui/EGL overlay toolkit (`render` + `theme`/`icons` + `loupe`). On by default; disable it
 # (`--no-default-features`) for a headless build that only captures and reads back,
 # dropping egui, resvg and fontconfig. Carries no UI strings — on-screen text is
 # passed in by the caller (each tool crate localises via `wlr-i18n`).
