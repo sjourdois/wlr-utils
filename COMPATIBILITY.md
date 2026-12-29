@@ -50,7 +50,7 @@ source on 2026-10-06 (cosmic-comp 1.9.0 changed nothing these rows depend on).
 Three caveats:
 
 - **Mutter / KWin** — unsupported: neither exposes a capture protocol. `wlr-draw` does run
-  on KWin, without its freeze and save.
+  on KWin, without its freeze, save and eyedropper.
 - **niri** (26.04) exposes `wlr-screencopy` and none of the `ext` capture protocols, so
   the screen features work there and the window features do not. So did **dwl** before
   0.9; from 0.9 it captures windows too, but has no `wlr-foreign-toplevel-management`,
@@ -163,7 +163,7 @@ So there are **two floors**:
 
 The tools **degrade gracefully**: where only screen capture is available the screen
 features all work, while window-only paths fail with a clear message (`wlr-switcher` says so
-and exits instead of showing an empty overlay; wlr-draw hides freeze/save when even screen
+and exits instead of showing an empty overlay; wlr-draw hides freeze, save and the eyedropper when even screen
 capture is missing). Run `wlr-peek doctor` to see which of the two your compositor offers.
 
 On a compositor that advertises both capture protocols, `WLR_FORCE_SCREENCOPY=1` makes

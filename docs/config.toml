@@ -70,6 +70,7 @@
 # move = "s"
 # eraser = "e"
 # palette = "c"
+# pick = "i"
 # undo = "u"
 # redo = "y"
 # visibility = "v"

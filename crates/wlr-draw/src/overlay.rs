@@ -73,7 +73,7 @@ use wlr_capture::keys::is_cancel;
 use wlr_capture::pointer::{self, Pointer};
 use wlr_capture::render::Gpu;
 use wlr_capture::theme::{ApplyTheme, Theme};
-use wlr_capture::{capture, wl};
+use wlr_capture::{capture, loupe, wl};
 
 /// Default stroke colour and width before the user changes them.
 const DEFAULT_COLOR: Color = [0xff, 0x3b, 0x30, 0xff]; // red
@@ -137,6 +137,9 @@ struct Surface {
     scale: u32,
     /// This output's frozen screenshot (freeze-frame), uploaded as an egui texture.
     frozen_tex: Option<egui::TextureHandle>,
+    /// The screen as captured for the eyedropper, and its texture: held still under the
+    /// loupe while a colour is picked, dropped when the pick ends.
+    pick_still: Option<(egui::TextureHandle, wl::CapturedImage)>,
     /// Set from committing a frame until its `wl_surface.frame` callback comes back.
     /// While it holds, the compositor has not consumed the last buffer — presenting
     /// again would block in `eglSwapBuffers` (the NVIDIA EGL platform waits there on
@@ -176,6 +179,16 @@ impl Surface {
         };
         let (lx, ly) = (self.logical_x as f32, self.logical_y as f32);
         let frozen_tex = self.frozen_tex.as_ref();
+        let size = egui::vec2(self.width as f32, self.height as f32);
+        let pick = self.pick_still.as_ref().map(|(tex, img)| {
+            let still = loupe::Still {
+                rgba: &img.rgba,
+                width: img.width as usize,
+                height: img.height as usize,
+                surface: size,
+            };
+            (tex, still)
+        });
         let Some(gpu) = self.gpu.as_mut() else {
             return;
         };
@@ -189,7 +202,7 @@ impl Surface {
             self.scale as f32,
             (pw, ph),
             [0.0, 0.0, 0.0, 0.0], // transparent: the live screen shows through
-            |ui, _imp| paint(ui, lx, ly, frame, frozen_tex),
+            |ui, _imp| paint(ui, lx, ly, frame, frozen_tex, pick),
         );
         self.frame_pending = true;
         self.needs_redraw = false;
@@ -303,14 +316,30 @@ struct Frame<'a> {
     visible: bool,
     show_help: bool,
     show_palette: bool,
+    /// Colours picked off the screen, latest first: the palette's last row.
+    recent: &'a [Color],
     /// Whether a held-still pen stroke snaps right now (the snap-invert role included).
     snap_active: bool,
-    /// Whether screen capture is available (drives whether freeze/save are listed).
+    /// Whether screen capture is available (drives whether freeze, save and the eyedropper are listed).
     capture_available: bool,
     /// Status-chip attention pulse (0 = none … 1 = peak).
     flash: f32,
     /// Index of the selected element (drawn with a handle outline), if any.
     selected: Option<usize>,
+}
+
+/// Where the eyedropper stands. `from_palette` sends Esc back to the palette.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pick {
+    Off,
+    /// Waiting for every overlay to show a frame without the palette, then capturing.
+    Capturing {
+        from_palette: bool,
+    },
+    /// The loupe follows the pointer over the captured screen; a click picks.
+    On {
+        from_palette: bool,
+    },
 }
 
 struct State {
@@ -392,6 +421,10 @@ struct State {
     show_help: bool,
     /// Colour-picker popup (the `c` shortcut).
     show_palette: bool,
+    /// The eyedropper (the `i` shortcut, or the palette's button).
+    pick: Pick,
+    /// Colours picked off the screen, latest first.
+    recent: Vec<Color>,
 
     pointer_pos: Option<(f64, f64)>,
     gesture: Gesture,
@@ -449,6 +482,7 @@ impl State {
             visible: self.visible,
             show_help: self.show_help,
             show_palette: self.show_palette,
+            recent: &self.recent,
             snap_active: self.snap_active(),
             capture_available: self.capture_available,
             flash,
@@ -538,6 +572,7 @@ impl State {
             height: 0,
             scale: 1,
             frozen_tex: None,
+            pick_still: None,
             frame_pending: false,
             needs_redraw: false,
         });
@@ -559,6 +594,9 @@ impl State {
             self.commit_text();
             self.deselect();
             self.unfreeze();
+            if self.pick != Pick::Off {
+                self.end_pick();
+            }
             self.gesture = Gesture::None;
             self.flash_start = None;
             // The keyboard is released here, so a role key released afterwards is never
@@ -700,37 +738,126 @@ impl State {
         self.dirty = true;
     }
 
-    /// Capture every output and upload each as its surface's frozen backdrop texture.
-    fn freeze(&mut self) -> anyhow::Result<()> {
+    /// Capture every output, each paired with the index of the overlay surface on it.
+    fn capture_screen(&mut self) -> anyhow::Result<Vec<(usize, wl::CapturedImage)>> {
         if self.capture_client.is_none() {
             self.capture_client = Some(wl::Client::connect()?);
         }
         let client = self.capture_client.as_mut().unwrap();
         let caps = capture::capture_all(client, FREEZE_BUDGET)?;
-        for s in &mut self.surfaces {
-            // Match each capture to its surface by output position.
-            let Some(cap) = caps
-                .iter()
-                .find(|c| c.output.logical_x == s.logical_x && c.output.logical_y == s.logical_y)
-            else {
-                continue;
-            };
-            let img = &cap.image;
-            let color = egui::ColorImage::from_rgba_unmultiplied(
-                [img.width as usize, img.height as usize],
-                &img.rgba,
-            );
-            s.frozen_tex = Some(s.egui_ctx.load_texture(
-                "frozen",
-                color,
-                egui::TextureOptions::default(),
-            ));
+        Ok(caps
+            .into_iter()
+            .filter_map(|cap| {
+                let i = self.surfaces.iter().position(|s| {
+                    cap.output.logical_x == s.logical_x && cap.output.logical_y == s.logical_y
+                })?;
+                Some((i, cap.image))
+            })
+            .collect())
+    }
+
+    /// Capture every output and upload each as its surface's frozen backdrop texture.
+    fn freeze(&mut self) -> anyhow::Result<()> {
+        for (i, img) in self.capture_screen()? {
+            let s = &mut self.surfaces[i];
+            s.frozen_tex = Some(upload(&s.egui_ctx, "frozen", &img));
         }
         self.frozen = true;
         // Grab input so clicks annotate the still frame rather than passing through.
         self.set_draw_mode(true);
         self.dirty = true;
         Ok(())
+    }
+
+    /// Start the eyedropper. The palette closes first, and the screen is captured only
+    /// once every overlay has shown a frame without it ([`State::poll_pick`]).
+    fn begin_pick(&mut self) {
+        if !self.capture_available {
+            eprintln!("wlr-draw: {}", tr!("draw-capture-unavailable"));
+            return;
+        }
+        self.cancel_gesture();
+        self.pick = Pick::Capturing {
+            from_palette: self.show_palette,
+        };
+        self.show_palette = false;
+        self.dirty = true;
+    }
+
+    /// Capture the screen for a pending eyedropper, once the overlays are up to date.
+    fn poll_pick(&mut self) {
+        let Pick::Capturing { from_palette } = self.pick else {
+            return;
+        };
+        if self.dirty
+            || self
+                .surfaces
+                .iter()
+                .any(|s| s.frame_pending || s.needs_redraw)
+        {
+            return;
+        }
+        match self.capture_screen() {
+            Ok(stills) => {
+                for (i, img) in stills {
+                    let s = &mut self.surfaces[i];
+                    s.pick_still = Some((upload(&s.egui_ctx, "pick", &img), img));
+                }
+                self.pick = Pick::On { from_palette };
+            }
+            Err(e) => {
+                eprintln!("wlr-draw: eyedropper capture failed: {e}");
+                self.pick = Pick::Off;
+            }
+        }
+        self.apply_cursor();
+        self.dirty = true;
+    }
+
+    /// Leave the eyedropper, dropping its captures.
+    fn end_pick(&mut self) {
+        self.pick = Pick::Off;
+        for s in &mut self.surfaces {
+            s.pick_still = None;
+        }
+        self.apply_cursor();
+        self.dirty = true;
+    }
+
+    /// Esc on the eyedropper: back to the palette if it was opened from there.
+    fn cancel_pick(&mut self) {
+        let back = matches!(
+            self.pick,
+            Pick::Capturing { from_palette: true } | Pick::On { from_palette: true }
+        );
+        self.end_pick();
+        self.show_palette = back;
+    }
+
+    /// A click on the eyedropper: take the colour under the loupe's centre.
+    fn pick_at(&mut self, surface: &wl_surface::WlSurface, pos: (f64, f64)) {
+        let picked = self
+            .surfaces
+            .iter()
+            .find(|s| s.layer.wl_surface() == surface)
+            .and_then(|s| {
+                let (_, img) = s.pick_still.as_ref()?;
+                loupe::Still {
+                    rgba: &img.rgba,
+                    width: img.width as usize,
+                    height: img.height as usize,
+                    surface: egui::vec2(s.width as f32, s.height as f32),
+                }
+                .color_at(egui::pos2(pos.0 as f32, pos.1 as f32))
+            });
+        let Some([r, g, b]) = picked else {
+            return;
+        };
+        let color = [r, g, b, 0xff];
+        model::remember_color(&mut self.recent, color);
+        self.end_pick();
+        self.apply_cmd(Cmd::Color(color));
+        self.flash_start = Some(Instant::now());
     }
 
     /// Save the annotated screen to a PNG — the output under the cursor (or the whole
@@ -894,6 +1021,7 @@ impl State {
     /// is called from the change itself.
     fn apply_cursor(&mut self) {
         let shape = match self.tool {
+            _ if self.pick != Pick::Off => pointer::Shape::Crosshair,
             Tool::Text => pointer::Shape::Text,
             Tool::Move => pointer::Shape::Grab,
             _ => pointer::Shape::Crosshair,
@@ -1219,6 +1347,15 @@ impl State {
     /// shortcuts (they don't clash with the compositor's `$mod+…` bindings). Control
     /// also arrives over the socket, so these are a convenience, not the only way.
     fn on_key(&mut self, event: &KeyEvent) {
+        // The eyedropper takes no other key: Esc, or its own key again, puts it away.
+        if self.pick != Pick::Off {
+            if is_cancel(event.keysym, self.ctrl_held)
+                || self.keymap.action_for(Trigger::Key(event.keysym)) == Some(Action::Pick)
+            {
+                self.cancel_pick();
+            }
+            return;
+        }
         if self.text_edit.is_some() {
             if is_cancel(event.keysym, self.ctrl_held) {
                 self.text_edit = None; // discard the in-progress label
@@ -1349,7 +1486,7 @@ impl State {
     /// engages, or the action it is bound to. While a label is typed it does nothing, as
     /// a key would not. (Pass-through takes no button: its overlay gets no clicks.)
     fn on_button_press(&mut self, button: u32) {
-        if self.text_edit.is_some() {
+        if self.text_edit.is_some() || self.pick != Pick::Off {
             return;
         }
         let trigger = Trigger::Button(button);
@@ -1388,6 +1525,7 @@ impl State {
                 self.show_palette = !self.show_palette;
                 self.dirty = true;
             }
+            Action::Pick => self.begin_pick(),
             Action::Undo => self.apply_cmd(Cmd::Undo),
             Action::Redo => self.apply_cmd(Cmd::Redo),
             Action::Visibility => self.apply_cmd(Cmd::Visibility),
@@ -1417,11 +1555,15 @@ impl State {
     fn palette_click(&mut self, surface: &wl_surface::WlSurface, pos: (f64, f64)) {
         let p = egui::pos2(pos.0 as f32, pos.1 as f32);
         if let Some((w, h)) = self.surface_dims(surface) {
-            let (panel, cells) = palette_cells(w, h, &self.theme);
-            if let Some((_, c)) = cells.iter().find(|(r, _)| r.contains(p)) {
+            let layout = palette_layout(w, h, &self.theme, &self.recent, self.capture_available);
+            if layout.pick.is_some_and(|r| r.contains(p)) {
+                self.begin_pick();
+                return;
+            }
+            if let Some((_, c)) = layout.cells.iter().find(|(r, _)| r.contains(p)) {
                 self.color = *c;
                 self.show_palette = false;
-            } else if !panel.contains(p) {
+            } else if !layout.panel.contains(p) {
                 self.show_palette = false; // click outside dismisses
             }
         } else {
@@ -1511,6 +1653,8 @@ pub fn run() -> anyhow::Result<()> {
         visible: true,
         show_help: false,
         show_palette: false,
+        pick: Pick::Off,
+        recent: Vec::new(),
         pointer_pos: None,
         gesture: Gesture::None,
         text_edit: None,
@@ -1621,6 +1765,7 @@ pub fn run() -> anyhow::Result<()> {
             state.dirty = false;
             state.redraw_all(&conn, &qh);
         }
+        state.poll_pick();
     }
 
     ipc::cleanup();
@@ -1630,6 +1775,18 @@ pub fn run() -> anyhow::Result<()> {
 // ---------------------------------------------------------------------------------
 // Painting
 // ---------------------------------------------------------------------------------
+
+/// The whole of a texture.
+const FULL_UV: egui::Rect = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+
+/// Upload a capture as a texture.
+fn upload(ctx: &egui::Context, name: &str, img: &wl::CapturedImage) -> egui::TextureHandle {
+    let color = egui::ColorImage::from_rgba_unmultiplied(
+        [img.width as usize, img.height as usize],
+        &img.rgba,
+    );
+    ctx.load_texture(name, color, egui::TextureOptions::default())
+}
 
 fn col(c: Color) -> egui::Color32 {
     egui::Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3])
@@ -1643,6 +1800,7 @@ fn paint(
     ly: f32,
     frame: &Frame,
     frozen_tex: Option<&egui::TextureHandle>,
+    pick: Option<(&egui::TextureHandle, loupe::Still<'_>)>,
 ) {
     egui::CentralPanel::default()
         .frame(egui::Frame::NONE)
@@ -1650,15 +1808,20 @@ fn paint(
             let p = ui.painter();
             let off = egui::vec2(-lx, -ly);
 
+            // Eyedropper: the screen as captured, annotations and all, under the loupe.
+            if let Some((tex, still)) = pick {
+                p.image(tex.id(), ui.max_rect(), FULL_UV, egui::Color32::WHITE);
+                if let Some((gx, gy)) = frame.pointer {
+                    let cursor = egui::pos2(gx as f32 - lx, gy as f32 - ly);
+                    loupe::paint(p, frame.theme, still, cursor, &tr!("draw-pick-hint"));
+                }
+                return;
+            }
+
             // Freeze-frame: an opaque screenshot backdrop under everything, so the live
             // screen is held still while the annotations (and spotlight veil) sit on top.
             if let Some(tex) = frozen_tex {
-                p.image(
-                    tex.id(),
-                    ui.max_rect(),
-                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                    egui::Color32::WHITE,
-                );
+                p.image(tex.id(), ui.max_rect(), FULL_UV, egui::Color32::WHITE);
             }
 
             if frame.visible {
@@ -2307,67 +2470,138 @@ fn paint_hud(p: &egui::Painter, ui: &egui::Ui, frame: &Frame) {
     p.galley(egui::pos2(x, mid - info.size().y * 0.5), info, t.text);
 }
 
-/// Layout for the colour-picker popup: the panel rect plus each swatch rect and its
-/// colour, in surface-local coordinates. Shared by [`paint_palette`] and the click
-/// hit-test ([`State::palette_click`]) so they always agree.
-fn palette_cells(w: f32, h: f32, t: &Theme) -> (egui::Rect, Vec<(egui::Rect, Color)>) {
+/// The colour-picker popup, in surface-local coordinates. Built by [`palette_layout`] for
+/// both [`paint_palette`] and the click hit-test ([`State::palette_click`]), so they
+/// always agree.
+struct PaletteLayout {
+    panel: egui::Rect,
+    /// Every swatch and its colour: the grid, then the recent colours.
+    cells: Vec<(egui::Rect, Color)>,
+    /// The eyedropper button, where screen capture works.
+    pick: Option<egui::Rect>,
+    /// Where the recent colours' heading goes, when there are any.
+    recent_title: Option<egui::Pos2>,
+}
+
+fn palette_layout(w: f32, h: f32, t: &Theme, recent: &[Color], pick: bool) -> PaletteLayout {
     let colors = model::palette();
     let cols = model::PALETTE_COLS;
     let rows = colors.len() / cols;
     const CELL: f32 = 30.0;
     const GAP: f32 = 3.0;
     const PAD: f32 = 12.0;
-    // The title follows the font size; the swatches are colour, not text.
+    // The headings follow the font size; the swatches are colour, not text.
     let title = t.text_size(22.0);
+    let subtitle = t.text_size(26.0);
     let grid_w = cols as f32 * CELL + (cols - 1) as f32 * GAP;
     let grid_h = rows as f32 * CELL + (rows - 1) as f32 * GAP;
+    let recent_h = if recent.is_empty() {
+        0.0
+    } else {
+        subtitle + CELL
+    };
     let panel = egui::Rect::from_center_size(
         egui::pos2(w * 0.5, h * 0.5),
-        egui::vec2(grid_w + 2.0 * PAD, grid_h + title + 2.0 * PAD),
+        egui::vec2(grid_w + 2.0 * PAD, title + grid_h + recent_h + 2.0 * PAD),
     );
     let origin = egui::pos2(panel.min.x + PAD, panel.min.y + PAD + title);
-    let cells = colors
+    let cell = |row: usize, col: usize, top: f32| {
+        egui::Rect::from_min_size(
+            egui::pos2(
+                origin.x + col as f32 * (CELL + GAP),
+                top + row as f32 * (CELL + GAP),
+            ),
+            egui::vec2(CELL, CELL),
+        )
+    };
+    let mut cells: Vec<_> = colors
         .iter()
         .enumerate()
-        .map(|(i, c)| {
-            let (row, col) = (i / cols, i % cols);
-            let rect = egui::Rect::from_min_size(
-                egui::pos2(
-                    origin.x + col as f32 * (CELL + GAP),
-                    origin.y + row as f32 * (CELL + GAP),
-                ),
-                egui::vec2(CELL, CELL),
-            );
-            (rect, *c)
-        })
+        .map(|(i, c)| (cell(i / cols, i % cols, origin.y), *c))
         .collect();
-    (panel, cells)
+    let recent_top = origin.y + grid_h + subtitle;
+    cells.extend(
+        recent
+            .iter()
+            .take(cols)
+            .enumerate()
+            .map(|(i, c)| (cell(0, i, recent_top), *c)),
+    );
+    let side = title - 2.0;
+    PaletteLayout {
+        panel,
+        cells,
+        pick: pick.then(|| {
+            egui::Rect::from_min_size(
+                egui::pos2(panel.max.x - PAD - side, panel.min.y + PAD - 6.0),
+                egui::vec2(side, side),
+            )
+        }),
+        recent_title: (!recent.is_empty())
+            .then(|| egui::pos2(origin.x, origin.y + grid_h + subtitle - 4.0)),
+    }
 }
 
-/// Paint the colour-picker popup: a grid of swatches with the current colour outlined.
+/// Paint the colour-picker popup: a grid of swatches, the recent colours under it and the
+/// eyedropper button, with the current colour outlined.
 fn paint_palette(p: &egui::Painter, ui: &egui::Ui, frame: &Frame) {
     let screen = ui.max_rect();
     let t = frame.theme;
-    let (panel, cells) = palette_cells(screen.width(), screen.height(), t);
+    let layout = palette_layout(
+        screen.width(),
+        screen.height(),
+        t,
+        frame.recent,
+        frame.capture_available,
+    );
+    let panel = layout.panel;
     p.rect_filled(panel, t.radius(10.0), Theme::with_alpha(t.card, 225));
+    let heading = egui::FontId::proportional(t.text_size(14.0));
     p.text(
         egui::pos2(panel.min.x + 12.0, panel.min.y + 8.0),
         egui::Align2::LEFT_TOP,
         tr!("draw-palette-title"),
-        egui::FontId::proportional(t.text_size(14.0)),
+        heading.clone(),
         t.text,
     );
-    for (rect, c) in &cells {
-        p.rect_filled(*rect, frame.theme.radius(3.0), col(*c));
+    if let Some(at) = layout.recent_title {
+        p.text(
+            at,
+            egui::Align2::LEFT_BOTTOM,
+            tr!("draw-palette-recent"),
+            heading,
+            t.text_dim,
+        );
+    }
+    if let Some(button) = layout.pick {
+        p.rect_filled(button, t.radius(4.0), Theme::with_alpha(t.bg, 200));
+        paint_eyedropper(p, button.shrink(3.0), t.text);
+    }
+    for (rect, c) in &layout.cells {
+        p.rect_filled(*rect, t.radius(3.0), col(*c));
         if *c == frame.color {
             p.rect_stroke(
                 rect.expand(1.5),
-                frame.theme.radius(3.0),
+                t.radius(3.0),
                 egui::Stroke::new(2.5, t.text),
                 egui::StrokeKind::Outside,
             );
         }
     }
+}
+
+/// An eyedropper glyph filling `r`: the bulb up right, the tip down left.
+fn paint_eyedropper(p: &egui::Painter, r: egui::Rect, color: egui::Color32) {
+    let s = r.width().min(r.height());
+    let at = |x: f32, y: f32| r.min + egui::vec2(x * s, y * s);
+    let stroke = egui::Stroke::new((s * 0.11).max(1.5), color);
+    p.circle_filled(at(0.76, 0.24), s * 0.17, color);
+    p.line_segment([at(0.52, 0.32), at(0.68, 0.48)], stroke);
+    p.line_segment([at(0.60, 0.40), at(0.22, 0.78)], stroke);
+    p.line_segment(
+        [at(0.22, 0.78), at(0.12, 0.88)],
+        egui::Stroke::new(stroke.width * 0.7, color),
+    );
 }
 
 /// A binding's label for the key column, or the unassigned marker when the configuration
@@ -2401,6 +2635,9 @@ pub(crate) fn shortcut_rows(km: &Keymap, capture_available: bool) -> Vec<HelpRow
 
     rows.push(HelpRow::Group(tr!("draw-help-group-edit")));
     rows.push(HelpRow::Entry(key(Action::Palette), tr!("draw-help-color")));
+    if capture_available {
+        rows.push(HelpRow::Entry(key(Action::Pick), tr!("draw-help-pick")));
+    }
     rows.push(HelpRow::Entry(
         format!("{} / {}", key(Action::Undo), key(Action::Redo)),
         tr!("draw-help-undo"),
@@ -2913,9 +3150,11 @@ impl PointerHandler for State {
                 PointerEventKind::Press {
                     button: BTN_LEFT, ..
                 } => {
-                    // The colour popup eats the click (pick a swatch / dismiss) instead
-                    // of starting a stroke.
-                    if self.show_palette {
+                    // The eyedropper and the colour popup eat the click instead of
+                    // starting a stroke.
+                    if self.pick != Pick::Off {
+                        self.pick_at(&e.surface, e.position);
+                    } else if self.show_palette {
                         self.palette_click(&e.surface, e.position);
                     } else if let Some(g) = self.to_global(&e.surface, e.position) {
                         self.pointer_pos = Some(g);
@@ -2934,7 +3173,7 @@ impl PointerHandler for State {
                 // Right button: grab-and-move the element under the cursor, in any tool.
                 PointerEventKind::Press {
                     button: BTN_RIGHT, ..
-                } => {
+                } if self.pick == Pick::Off => {
                     if let Some(g) = self.to_global(&e.surface, e.position) {
                         self.pointer_pos = Some(g);
                         self.on_right_press((g.0 as f32, g.1 as f32));

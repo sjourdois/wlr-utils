@@ -375,6 +375,14 @@ pub fn constrain(kind: ShapeKind, a: (f32, f32), b: (f32, f32)) -> (f32, f32) {
 /// Number of hue columns in the [`palette`] grid.
 pub const PALETTE_COLS: usize = 12;
 
+/// Put `c` first among the colours picked off the screen, once, keeping a palette row's
+/// worth.
+pub fn remember_color(recent: &mut Vec<Color>, c: Color) {
+    recent.retain(|&r| r != c);
+    recent.insert(0, c);
+    recent.truncate(PALETTE_COLS);
+}
+
 /// A grid of swatches for the colour picker, row-major (`PALETTE_COLS` per row): four
 /// rows of hues (a light tint, a bright tone, a mid and a dark shade) plus a final
 /// greyscale row. A real little picker, rather than a fixed cycle.
@@ -813,6 +821,20 @@ mod tests {
         // The greyscale row runs white → black.
         assert_eq!(p[PALETTE_COLS * 4], [255, 255, 255, 255]);
         assert_eq!(p[PALETTE_COLS * 5 - 1], [0, 0, 0, 255]);
+    }
+
+    #[test]
+    fn remembered_colors_lead_without_repeats() {
+        let mut recent = Vec::new();
+        for i in 0..=PALETTE_COLS as u8 {
+            remember_color(&mut recent, [i, 0, 0, 0xff]);
+        }
+        assert_eq!(recent.len(), PALETTE_COLS);
+        assert_eq!(recent[0], [PALETTE_COLS as u8, 0, 0, 0xff]);
+        remember_color(&mut recent, [5, 0, 0, 0xff]);
+        assert_eq!(recent.len(), PALETTE_COLS);
+        assert_eq!(recent[0], [5, 0, 0, 0xff]);
+        assert_eq!(recent.iter().filter(|c| c[0] == 5).count(), 1);
     }
 
     #[test]

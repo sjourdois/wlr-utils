@@ -67,11 +67,11 @@ for want of a capture protocol. Not on GNOME. Details in
   for the always-on-top overlay, whose layer is named `wlr-draw` for
   [compositor rules](../../README.md#compositor-rules). Plain annotation needs only that,
   at any version.
-- **Screen capture** (freeze-frame `Space`, save `w`) — additionally needs
+- **Screen capture** (freeze-frame `Space`, save `w`, eyedropper `i`) — additionally needs
   `ext-image-copy-capture-v1` with the **output** source, i.e. **Sway ≥ 1.11 /
-  wlroots ≥ 0.19**, or `wlr-screencopy`. Where neither is exposed, freeze and save are
-  hidden from the help/tray and plain annotation still works. Run `wlr-draw doctor` to
-  check your own; see [COMPATIBILITY.md](../../COMPATIBILITY.md).
+  wlroots ≥ 0.19**, or `wlr-screencopy`. Where neither is exposed, freeze, save and the
+  eyedropper are hidden from the help/tray and plain annotation still works. Run
+  `wlr-draw doctor` to check your own; see [COMPATIBILITY.md](../../COMPATIBILITY.md).
 - **Stylus** (optional) — `tablet-v2` (`zwp_tablet_manager_v2`); without it the stylus
   isn't seen and everything else works.
 - **Tray** (`tray` feature, on by default) — a StatusNotifierItem host on the session
@@ -152,6 +152,7 @@ don't clash with the compositor's `$mod+…` bindings, so you only need to bind 
 | `e` | eraser | `eraser` |
 | `s` | move tool (or right-drag) | `move` |
 | `c` | colour palette (click a swatch) | `palette` |
+| `i` | eyedropper: pick a colour off the screen | `pick` |
 | `u` / `y` | undo / redo | `undo` / `redo` |
 | `+` / `-` | width up / down | `width-inc` / `width-dec` |
 | `Delete` | clear | `clear` |
@@ -250,6 +251,10 @@ reported. The on-screen `h` legend and the tray's Shortcuts menu follow your bin
   shown as a still backdrop so you can annotate (and spotlight) a frozen moment while
   everything keeps running underneath. `Space` again or `Esc` returns to live. Freeze a
   clean screen *before* drawing — existing strokes get baked into the capture.
+- **Eyedropper** — press `i`, or the eyedropper button in the palette, to pick the stroke
+  colour off the screen with the same loupe as `wlr-peek color`: click picks, `Esc`
+  cancels (back to the palette if you came from it). Picked colours gather in the
+  palette's **Recent** row.
 - **Text size follows the stroke width** — `+`/`-` size both the strokes and the next
   text label (each label keeps the size it was placed at).
 - **Dwell-to-snap** ✨ — there are no separate line/ellipse tools: with the **pen**,
@@ -365,7 +370,7 @@ login** checkbox described above. `--no-default-features` drops it.
   session as [Starting it](#starting-it) says.
 - **No daemon after logging in, on sway** — sway on its own runs no XDG autostart entry:
   add `exec wlr-draw` to its config.
-- **No freeze-frame (`Space`) or save (`w`)** — the compositor exposes no capture
+- **No freeze-frame (`Space`), save (`w`) or eyedropper (`i`)** — the compositor exposes no capture
   protocol (KDE's KWin, for one): plain annotation still works, and `wlr-draw doctor`
   says what is there.
 - **A binding does not take** — `wlr-draw reload` prints what it could not apply, with

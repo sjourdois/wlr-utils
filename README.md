@@ -17,7 +17,7 @@ Five graphical tools for **wlroots and derivatives**.
 | **[wlr-switcher](crates/wlr-chooser)** | Live **Alt-Tab / exposé** window switcher (macOS-style strip, full-screen grid, or card) with hold-to-switch and live previews. Ships with `wlr-chooser`, and with `wlr-overlayd` — the optional daemon that puts either overlay on screen in milliseconds. | [![v](https://img.shields.io/crates/v/wlr-chooser.svg)](https://crates.io/crates/wlr-chooser) |
 | **[wlr-peek](crates/wlr-peek)** | **Inspect the screen** — colour picker, loupe, OCR, live picture-in-picture **mirror** (window or region), **change monitor** (`watch`), and **visual grep**. | [![v](https://img.shields.io/crates/v/wlr-peek.svg)](https://crates.io/crates/wlr-peek) |
 | **[wlr-shot](crates/wlr-shot)** | **Screen capture** — screenshots of an output/region/window (PNG/JPEG/PPM/PAM), copy to clipboard; plus **recording** (MP4/MKV in H.264, or animated GIF/WebP) with **system audio** & **timelapse** (NVENC/VAAPI/libx264). Shoots and records **windows, even those you can't see** — occluded behind others, or on another workspace — by name, with no clicking. | [![v](https://img.shields.io/crates/v/wlr-shot.svg)](https://crates.io/crates/wlr-shot) |
-| **[wlr-draw](crates/wlr-draw)** | **Draw on screen** — a transparent annotation overlay (gromit-mpx-style): freehand, shapes, arrows, text, dwell-to-snap, element move, plus presenter **spotlight**, **freeze-frame** and **save**. Daemon + control socket. | [![v](https://img.shields.io/crates/v/wlr-draw.svg)](https://crates.io/crates/wlr-draw) |
+| **[wlr-draw](crates/wlr-draw)** | **Draw on screen** — a transparent annotation overlay (gromit-mpx-style): freehand, shapes, arrows, text, dwell-to-snap, element move, plus presenter **spotlight**, **freeze-frame**, **eyedropper** and **save**. Daemon + control socket. | [![v](https://img.shields.io/crates/v/wlr-draw.svg)](https://crates.io/crates/wlr-draw) |
 
 > **Point at a window you can't see.** `wlr-shot` and `wlr-peek` take `--app-id`/`--title`,
 > so you can screenshot, record, mirror, OCR or watch a window *by name* — even one occluded
@@ -174,7 +174,7 @@ capture protocols it exposes:
 | Capability | Compositor floor | Wayland protocol |
 | --- | --- | --- |
 | **Overlays** (pickers, region selection, annotation) | any | `wlr-layer-shell` |
-| **Screen** capture (screenshots, recording, loupe, wlr-draw's freeze and save) | wlroots ≥ 0.19 · Sway ≥ 1.11, or any compositor with `wlr-screencopy` | `ext-image-copy-capture-v1` (else `wlr-screencopy`) |
+| **Screen** capture (screenshots, recording, loupe, wlr-draw's freeze, save and eyedropper) | wlroots ≥ 0.19 · Sway ≥ 1.11, or any compositor with `wlr-screencopy` | `ext-image-copy-capture-v1` (else `wlr-screencopy`) |
 | **Window** capture (switcher, `-w`, window mirror/record) | wlroots ≥ 0.20 · Sway ≥ 1.12 | adds the foreign-toplevel capture source and `ext-foreign-toplevel-list-v1` |
 
 Tools degrade gracefully: where windows aren't capturable they keep their screen features
