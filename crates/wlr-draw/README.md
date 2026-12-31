@@ -252,8 +252,10 @@ reported. The on-screen `h` legend and the tray's Shortcuts menu follow your bin
   everything keeps running underneath. `Space` again or `Esc` returns to live. Freeze a
   clean screen *before* drawing — existing strokes get baked into the capture.
 - **Eyedropper** — press `i`, or the eyedropper button in the palette, to pick the stroke
-  colour off the screen with the same loupe as `wlr-peek color`: click picks, `Esc`
-  cancels (back to the palette if you came from it). Picked colours gather in the
+  colour off the screen with the same loupe as `wlr-peek color`: the cursor turns into
+  your cursor theme's eyedropper (a crosshair if the theme has none) and the status chip
+  says how to pick. Click picks and keeps the current tool, `Esc` cancels (back to the
+  palette if you came from it), `h` still shows the help. Picked colours gather in the
   palette's **Recent** row.
 - **Text size follows the stroke width** — `+`/`-` size both the strokes and the next
   text label (each label keeps the size it was placed at).

@@ -50,7 +50,8 @@ The reusable bricks plus the overlay UI helpers they share:
   the floating live-mirror (PiP) host.
 - **`pointer`** *(feature)* — a seat's `wl_pointer` with its `cursor-shape-v1` device,
   for a windowing host to hold. The cursor image is undefined after each enter, so a
-  surface that sets none inherits whatever the last client left. Pulled in by `overlay`
+  surface that sets none inherits whatever the last client left. The eyedropper, which
+  `cursor-shape-v1` has no shape for, is the cursor theme's `color-picker` image. Pulled in by `overlay`
   and `mirror`; enable it alone for a host that renders its own surfaces.
 - **`keys`** *(feature)* — keyboard pieces the tools share: the keystrokes that mean
   cancel (`Esc`, and the terminal's `Ctrl+[`), and a keystroke a user can write down

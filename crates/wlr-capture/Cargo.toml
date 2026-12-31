@@ -52,6 +52,9 @@ serde_json = { workspace = true, optional = true }
 swayipc = { workspace = true, optional = true }
 # Windowing host for the shared frozen overlay (the `overlay` feature).
 smithay-client-toolkit = { workspace = true, optional = true }
+# The cursor theme's own images, for the cursors cursor-shape-v1 has no shape for (the
+# `pointer` feature).
+wayland-cursor = { workspace = true, optional = true }
 # Native FFmpeg bindings for video encoding (the `video` feature).
 ffmpeg-next = { workspace = true, optional = true }
 # Native PipeWire bindings for audio capture (the `audio` feature). `v0_3_44` exposes
@@ -88,8 +91,9 @@ compose = ["dep:image"]
 # output. Pulls `serde_json` to parse `hyprctl` and `niri msg` outputs.
 focus = ["dep:serde_json", "dep:swayipc"]
 # A seat's pointer and the cursor image it sets (`pointer`), for a windowing host to
-# hold: the wl_pointer plus its cursor-shape-v1 device. Needs sctk.
-pointer = ["dep:smithay-client-toolkit"]
+# hold: the wl_pointer plus its cursor-shape-v1 device, and the cursor theme for the
+# images that protocol has no shape for. Needs sctk.
+pointer = ["dep:smithay-client-toolkit", "dep:wayland-cursor"]
 # Shared keyboard pieces (`keys`): the keystrokes that mean cancel, and a keystroke a
 # user can name. Its own feature so a crate with its own windowing host can use them
 # without pulling the overlay in. Needs sctk's keysyms and egui's key names.

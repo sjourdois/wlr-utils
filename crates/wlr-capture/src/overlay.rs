@@ -9,7 +9,7 @@
 use crate::capture::OutputCapture;
 use crate::error::{CaptureError, Context, Result};
 use crate::keys::is_cancel;
-use crate::pointer::{Pointer, Shape};
+use crate::pointer::{Cursor, Pointer, Shape};
 use crate::render::Gpu;
 use crate::theme::{ApplyTheme, Theme};
 use crate::wl::Region;
@@ -570,8 +570,12 @@ fn run(
         result: None,
         done: false,
     };
-    // Every mode picks a point or a rectangle off the frozen screen.
-    state.pointer.set_cursor(Shape::Crosshair);
+    // Every mode picks a point or a rectangle off the frozen screen; a colour is picked
+    // with the eyedropper, as in wlr-draw.
+    state.pointer.set_cursor(match mode {
+        Mode::Point => Cursor::ColorPicker,
+        Mode::Region | Mode::Magnify => Cursor::Shape(Shape::Crosshair),
+    });
 
     // Let outputs (and their logical geometry) come in, then build one overlay per
     // output that we have a frozen capture for.
@@ -889,6 +893,14 @@ impl PointerHandler for State {
     ) {
         let mode = self.mode;
         for e in events {
+            if let PointerEventKind::Enter { .. } = e.kind
+                && let Some(s) = self
+                    .surfaces
+                    .iter()
+                    .find(|s| s.layer.wl_surface() == &e.surface)
+            {
+                self.pointer.set_scale(s.scale);
+            }
             self.pointer.on_event(e);
             match e.kind {
                 PointerEventKind::Enter { .. } => {

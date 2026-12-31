@@ -103,7 +103,8 @@ $ wlr-peek color --format rgb     # rgb(77, 154, 255)
 $ wlr-peek color --clipboard      # copy to the Wayland clipboard instead
 ```
 
-- Move the cursor; the loupe magnifies the pixels around it.
+- Move the cursor (your cursor theme's eyedropper, or a crosshair if it has none); the
+  loupe magnifies the pixels around it.
 - **Click** (or **Enter**) to pick the pixel under the crosshair.
 - **Esc** to cancel (exit status 1). `Ctrl+[` does the same, here and wherever an
   overlay below takes `Esc`.

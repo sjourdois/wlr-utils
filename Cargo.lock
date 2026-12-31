@@ -2818,6 +2818,7 @@ dependencies = [
  "thiserror 2.0.21",
  "wayland-backend",
  "wayland-client",
+ "wayland-cursor",
  "wayland-egl",
  "wayland-protocols",
  "wayland-protocols-wlr",

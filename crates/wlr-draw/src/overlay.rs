@@ -70,7 +70,7 @@ use wayland_protocols::wp::tablet::zv2::client::{
 };
 use wlr_capture::keys::is_cancel;
 // Imported as a module: this file's own `Shape` is a drawn shape, not a cursor.
-use wlr_capture::pointer::{self, Pointer};
+use wlr_capture::pointer::{Cursor, Pointer, Shape};
 use wlr_capture::render::Gpu;
 use wlr_capture::theme::{ApplyTheme, Theme};
 use wlr_capture::{capture, loupe, wl};
@@ -99,6 +99,9 @@ const PEN_STILL_EPS: f32 = 3.0;
 /// How long the status chip pulses to draw the eye when draw mode is entered on an
 /// empty canvas, and how many on/off blinks fit in that window.
 const FLASH_DURATION: Duration = Duration::from_millis(1500);
+/// How long the eyedropper waits for an output to show a frame without the palette
+/// before capturing it anyway: one that stopped composing never will.
+const PICK_WAIT: Duration = Duration::from_millis(250);
 const FLASH_CYCLES: f32 = 3.0;
 /// Repeated clicks within this radius (logical px) and gap re-pulse the chip — the user
 /// is likely jabbing at the same spot wondering why their app won't respond.
@@ -148,6 +151,18 @@ struct Surface {
     frame_pending: bool,
     /// A repaint that fell due while `frame_pending` held; replayed once it clears.
     needs_redraw: bool,
+    /// The eyedropper's progress on this output: a frame drawn since it started was
+    /// committed, then shown. The screen is captured once every output has shown one,
+    /// so the capture never holds what the eyedropper put away (the palette).
+    pick_frame: PickFrame,
+}
+
+/// See [`Surface::pick_frame`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PickFrame {
+    Waiting,
+    Committed,
+    Shown,
 }
 
 impl Surface {
@@ -206,6 +221,9 @@ impl Surface {
         );
         self.frame_pending = true;
         self.needs_redraw = false;
+        if frame.picking && self.pick_frame == PickFrame::Waiting {
+            self.pick_frame = PickFrame::Committed;
+        }
         self.layer.commit();
     }
 }
@@ -316,6 +334,8 @@ struct Frame<'a> {
     visible: bool,
     show_help: bool,
     show_palette: bool,
+    /// The eyedropper is out, capturing or picking: the chip says how to use it.
+    picking: bool,
     /// Colours picked off the screen, latest first: the palette's last row.
     recent: &'a [Color],
     /// Whether a held-still pen stroke snaps right now (the snap-invert role included).
@@ -335,6 +355,7 @@ enum Pick {
     /// Waiting for every overlay to show a frame without the palette, then capturing.
     Capturing {
         from_palette: bool,
+        since: Instant,
     },
     /// The loupe follows the pointer over the captured screen; a click picks.
     On {
@@ -482,6 +503,7 @@ impl State {
             visible: self.visible,
             show_help: self.show_help,
             show_palette: self.show_palette,
+            picking: self.pick != Pick::Off,
             recent: &self.recent,
             snap_active: self.snap_active(),
             capture_available: self.capture_available,
@@ -573,6 +595,7 @@ impl State {
             scale: 1,
             frozen_tex: None,
             pick_still: None,
+            pick_frame: PickFrame::Waiting,
             frame_pending: false,
             needs_redraw: false,
         });
@@ -779,21 +802,33 @@ impl State {
         self.cancel_gesture();
         self.pick = Pick::Capturing {
             from_palette: self.show_palette,
+            since: Instant::now(),
         };
+        for s in &mut self.surfaces {
+            s.pick_frame = PickFrame::Waiting;
+        }
         self.show_palette = false;
+        self.apply_cursor();
         self.dirty = true;
     }
 
-    /// Capture the screen for a pending eyedropper, once the overlays are up to date.
+    /// Capture the screen for a pending eyedropper, once every overlay has shown a frame
+    /// drawn since it started. Later frames don't matter — the pointer keeps the overlay
+    /// redrawing — so it never waits for them. An output that stopped composing never
+    /// shows its frame: past [`PICK_WAIT`] it is captured as it stands.
     fn poll_pick(&mut self) {
-        let Pick::Capturing { from_palette } = self.pick else {
+        let Pick::Capturing {
+            from_palette,
+            since,
+        } = self.pick
+        else {
             return;
         };
-        if self.dirty
-            || self
+        if since.elapsed() < PICK_WAIT
+            && self
                 .surfaces
                 .iter()
-                .any(|s| s.frame_pending || s.needs_redraw)
+                .any(|s| s.pick_frame != PickFrame::Shown)
         {
             return;
         }
@@ -828,7 +863,10 @@ impl State {
     fn cancel_pick(&mut self) {
         let back = matches!(
             self.pick,
-            Pick::Capturing { from_palette: true } | Pick::On { from_palette: true }
+            Pick::Capturing {
+                from_palette: true,
+                ..
+            } | Pick::On { from_palette: true }
         );
         self.end_pick();
         self.show_palette = back;
@@ -1020,13 +1058,13 @@ impl State {
     /// The cursor for the current tool. A tool change is not a pointer event, so this
     /// is called from the change itself.
     fn apply_cursor(&mut self) {
-        let shape = match self.tool {
-            _ if self.pick != Pick::Off => pointer::Shape::Crosshair,
-            Tool::Text => pointer::Shape::Text,
-            Tool::Move => pointer::Shape::Grab,
-            _ => pointer::Shape::Crosshair,
+        let cursor = match self.tool {
+            _ if self.pick != Pick::Off => Cursor::ColorPicker,
+            Tool::Text => Cursor::Shape(Shape::Text),
+            Tool::Move => Cursor::Shape(Shape::Grab),
+            _ => Cursor::Shape(Shape::Crosshair),
         };
-        self.pointer.set_cursor(shape);
+        self.pointer.set_cursor(cursor);
     }
 
     /// Clear the selection (and finalize any move in progress).
@@ -1347,12 +1385,17 @@ impl State {
     /// shortcuts (they don't clash with the compositor's `$mod+…` bindings). Control
     /// also arrives over the socket, so these are a convenience, not the only way.
     fn on_key(&mut self, event: &KeyEvent) {
-        // The eyedropper takes no other key: Esc, or its own key again, puts it away.
+        // The eyedropper takes no other key than the help: Esc, or its own key again,
+        // puts it away.
         if self.pick != Pick::Off {
-            if is_cancel(event.keysym, self.ctrl_held)
-                || self.keymap.action_for(Trigger::Key(event.keysym)) == Some(Action::Pick)
-            {
-                self.cancel_pick();
+            match self.keymap.action_for(Trigger::Key(event.keysym)) {
+                _ if is_cancel(event.keysym, self.ctrl_held) => self.cancel_pick(),
+                Some(Action::Pick) => self.cancel_pick(),
+                Some(Action::Help) => {
+                    self.show_help = !self.show_help;
+                    self.dirty = true;
+                }
+                _ => {}
             }
             return;
         }
@@ -1749,8 +1792,11 @@ pub fn run() -> anyhow::Result<()> {
 
     while !state.quit {
         // Tick fast enough to animate: while a freehand stroke is in flight (dwell to
-        // snap) or the status chip is pulsing, even when no input events arrive.
-        let animating = matches!(state.gesture, Gesture::Pen(_)) || state.flash_start.is_some();
+        // snap), the eyedropper waits on its capture, or the status chip is pulsing,
+        // even when no input events arrive.
+        let animating = matches!(state.gesture, Gesture::Pen(_))
+            || matches!(state.pick, Pick::Capturing { .. })
+            || state.flash_start.is_some();
         let timeout = if animating {
             Duration::from_millis(60)
         } else {
@@ -1815,6 +1861,9 @@ fn paint(
                     let cursor = egui::pos2(gx as f32 - lx, gy as f32 - ly);
                     loupe::paint(p, frame.theme, still, cursor, &tr!("draw-pick-hint"));
                 }
+                if frame.show_help {
+                    paint_help(p, ui, frame);
+                }
                 return;
             }
 
@@ -1853,7 +1902,8 @@ fn paint(
 
             if frame.draw_mode {
                 paint_hud(p, ui, frame);
-                if frame.show_help {
+                // Held back while the eyedropper captures, to stay out of the capture.
+                if frame.show_help && !frame.picking {
                     paint_help(p, ui, frame);
                 }
                 if frame.show_palette {
@@ -2372,7 +2422,9 @@ fn paint_hud(p: &egui::Painter, ui: &egui::Ui, frame: &Frame) {
     let in_spotlight = spotlight_active(frame);
     // The hints name the configured keys, as the help legend does.
     let km = frame.keymap;
-    let hint = if frame.passthrough {
+    let hint = if frame.picking {
+        tr!("draw-pick-hint")
+    } else if frame.passthrough {
         tr!(
             "draw-passthrough-hint",
             passthrough = key_label(km.passthrough.label())
@@ -2863,6 +2915,9 @@ impl CompositorHandler for State {
             .find(|s| s.layer.wl_surface() == surface)
             .is_some_and(|s| {
                 s.frame_pending = false;
+                if s.pick_frame == PickFrame::Committed {
+                    s.pick_frame = PickFrame::Shown;
+                }
                 s.needs_redraw
             });
         if deferred {
@@ -3126,6 +3181,14 @@ impl PointerHandler for State {
         events: &[PointerEvent],
     ) {
         for e in events {
+            if let PointerEventKind::Enter { .. } = e.kind
+                && let Some(s) = self
+                    .surfaces
+                    .iter()
+                    .find(|s| s.layer.wl_surface() == &e.surface)
+            {
+                self.pointer.set_scale(s.scale);
+            }
             self.pointer.on_event(e);
             match e.kind {
                 PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {

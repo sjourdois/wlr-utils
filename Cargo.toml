@@ -48,6 +48,7 @@ wayland-protocols = { version = "0.32", features = ["staging", "client"] }
 wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
 wayland-scanner = "0.31"
 wayland-backend = "0.3"
+wayland-cursor = "0.31.14"
 rustix = { version = "1.1.7", features = ["fs", "mm", "event", "process"] }
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 i18n-embed = { version = "0.16.0", features = ["fluent-system", "desktop-requester"] }
