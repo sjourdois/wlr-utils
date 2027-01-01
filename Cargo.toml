@@ -26,7 +26,7 @@ resolver = "3"
 
 # Shared package metadata for every crate in the wlr-utils workspace.
 [workspace.package]
-version = "1.12.3"
+version = "1.13.0"
 edition = "2024"
 # The highest rust-version among the dependencies (egui); RELEASING says how to measure it.
 rust-version = "1.95"
@@ -66,7 +66,7 @@ swayipc = "4.0.0"
 smithay-client-toolkit = "0.21.1"
 wayland-egl = "0.32.11"
 # Maintained fork of the unmaintained khronos-egl; same dynamic API, tracks libloading 0.9.
-edgefirst-egl = { version = "0.42.1", features = ["dynamic"] }
+edgefirst-egl = { version = "0.43.0", features = ["dynamic"] }
 glow = "0.17" # must match the glow version egui_glow uses (0.38 is still on 0.17)
 egui_glow = "0.38"
 libloading = "0.9.1"

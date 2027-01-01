@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/), and this project adheres to
 [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 1.13.0 — 2027-01-01
 
 ### Added
 
@@ -13,6 +13,13 @@ All notable changes to this project are documented here. The format is based on
   Recent row in the palette (#30).
 - wlr-draw and `wlr-peek color`: the cursor theme's eyedropper cursor while picking a
   colour.
+
+### Changed
+
+- `wlr-peek color`: the loupe's crosshair leaves the pixels around the cursor clear.
+- wlr-draw links libgbm, for the eyedropper's dma-buf capture (`gpu` feature, on by
+  default).
+- Dependency refresh: edgefirst-egl 0.43, leptess 0.19.
 
 ## 1.12.3 — 2026-12-28
 

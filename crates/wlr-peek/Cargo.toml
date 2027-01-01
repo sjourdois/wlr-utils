@@ -40,11 +40,11 @@ ocr = ["dep:leptess", "dep:image", "wlr-capture/focus"]
 # The shared engine: `overlay` (the frozen point-pick overlay with its loupe) pulls
 # the egui toolkit + `compose` (source→image); `mirror` is the floating live-mirror
 # host (the `mirror` subcommand: window PiP + live region magnifier).
-wlr-capture = { path = "../wlr-capture", version = "1.12.3", default-features = false, features = ["overlay", "mirror"] }
+wlr-capture = { path = "../wlr-capture", version = "1.13.0", default-features = false, features = ["overlay", "mirror"] }
 # This crate owns its localised catalog (`i18n/`); wlr-i18n is the shared loader plumbing.
-wlr-i18n = { path = "../wlr-i18n", version = "1.12.3", default-features = false }
+wlr-i18n = { path = "../wlr-i18n", version = "1.13.0", default-features = false }
 # config.toml: the theme, and the migration from the old files.
-wlr-config = { path = "../wlr-config", version = "1.12.3", default-features = false }
+wlr-config = { path = "../wlr-config", version = "1.13.0", default-features = false }
 # For `#[derive(RustEmbed)]` over `i18n/` (the `i18n` feature).
 rust-embed = { workspace = true, optional = true }
 anyhow.workspace = true
@@ -53,7 +53,7 @@ rustix.workspace = true
 clap.workspace = true
 # Tesseract OCR binding (the `ocr` feature). Links libtesseract + libleptonica. Its default
 # `tesseract_5_2` feature would raise the floor above Ubuntu 22.04's Tesseract 4.1.
-leptess = { version = "0.18", optional = true, default-features = false }
+leptess = { version = "0.19", optional = true, default-features = false }
 # PNG encoding of a capture to feed Tesseract (`set_image_from_mem`).
 image = { workspace = true, optional = true }
 
@@ -80,4 +80,4 @@ dist = false
 
 # Generates the English fallback table for the no-Fluent build.
 [build-dependencies]
-wlr-i18n = { path = "../wlr-i18n", version = "1.12.3", default-features = false }
+wlr-i18n = { path = "../wlr-i18n", version = "1.13.0", default-features = false }
