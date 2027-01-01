@@ -19,7 +19,8 @@ What each column gives you:
 
 | Compositor | Screen capture | Window capture | Overlays (layer-shell) | Focus IPC |
 | --- | --- | --- | --- | --- |
-| **Sway** | ✅ (`wlr-screencopy`; `ext` ≥ 1.11) | ✅ ≥ 1.12 (wlroots 0.20) | ✅ | ✅ `$SWAYSOCK` (MRU, pid, move, scratchpad) |
+| **Sway** | ✅ (`wlr-screencopy`; `ext` ≥ 1.11) | ✅ ≥ 1.12 (wlroots 0.20) | ✅ ¹ | ✅ `$SWAYSOCK` (MRU, pid, move, scratchpad) |
+| **SwayFX** | ✅ (`ext`; tested 0.6.2) | ✅ ≥ 0.6 (Sway 1.12, wlroots 0.20) | ✅ ¹ | ✅ `$SWAYSOCK`, as Sway |
 | **Hyprland** | ✅ (`wlr-screencopy`; `ext` ≥ v0.54) | ✅ ≥ v0.54 | ✅ | ✅ `hyprctl` (MRU, pid, move) |
 | **labwc** | ✅ (`wlr-screencopy`; `ext` ≥ 0.9) | 🟡 ≥ 0.20 (partial) | ✅ | ❌ |
 | **cosmic-comp** | ✅ | ✅ | ✅ | ✅ `zcosmic_toplevel_info_v1` (move: `cosmic-toplevel-management`) |
@@ -29,6 +30,8 @@ What each column gives you:
 | **dwl** | ✅ (`wlr-screencopy`; `ext` ≥ 0.9) | 🟡 ≥ 0.9 (no focusing) | ✅ | ❌ |
 | **Mutter** (GNOME) | ❌ | ❌ | ❌ | ❌ |
 | **KWin** (KDE) | ❌ | ❌ | ✅ | ❌ |
+
+¹ On SwayFX 0.6.2 and Sway 1.12, an overlay that opens under a still pointer only gets it once the pointer moves; fixed in Sway by d5f2f2a4, not yet released.
 
 ✅ full · 🟡 partial · ❌ none. "MRU" marks a backend that also reports the window focus
 history, for `--window-order mru` (`wlr-switcher`, `wlr-chooser`); "pid" one that names
