@@ -74,6 +74,20 @@ impl Stream {
     /// return the frames that arrived. Returns a [`Step`] whose `end` is set once the
     /// source is gone or never showed up.
     pub fn step(&mut self, client: &mut Client, budget: Duration) -> Step {
+        self.step_by(client, |c| c.poll(budget))
+    }
+
+    /// Like [`Stream::step`], but the round ends as soon as a frame is ready instead of
+    /// lasting `budget` ([`Client::poll_ready`]).
+    pub fn step_ready(&mut self, client: &mut Client, budget: Duration) -> Step {
+        self.step_by(client, |c| c.poll_ready(budget))
+    }
+
+    fn step_by(
+        &mut self,
+        client: &mut Client,
+        poll: impl FnOnce(&mut Client) -> (Vec<(SessionId, Frame)>, Vec<SessionId>),
+    ) -> Step {
         if client.refresh().is_err() {
             return self.ended(End::SourceGone);
         }
@@ -99,7 +113,7 @@ impl Stream {
             return self.ended(End::SourceGone);
         }
 
-        let (got, failed) = client.poll(budget);
+        let (got, failed) = poll(client);
         // A stopped session (e.g. on resize): drop it and reopen next round.
         for id in failed {
             if self.session.as_ref() == Some(&id) {

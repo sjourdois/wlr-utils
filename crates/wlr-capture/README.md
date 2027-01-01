@@ -66,8 +66,12 @@ The reusable bricks plus the overlay UI helpers they share:
 - **`theme` / `icons`** *(toolkit)* — applying the theme `wlr-config` reads to egui, and
   `.desktop`/icon-theme app-icon resolution. On-screen text is passed in by the caller;
   each tool crate owns its own Fluent catalog via the `wlr-i18n` crate.
-- **`loupe`** *(toolkit)* — the colour picker's crosshair, magnifier and hex readout over
-  a frozen capture, painted the same by `wlr-peek color` and `wlr-draw`'s eyedropper.
+- **`loupe`** *(toolkit)* — the colour picker's crosshair, magnifier and hex readout,
+  painted the same by `wlr-peek color` over a frozen capture and by `wlr-draw`'s
+  eyedropper over the live screen.
+- **`sampler`** — the pixels around a point of one output, live: a thread streams the
+  output and hands on the small square under the point on each frame and each move,
+  reading only that square off a dma-buf (shm as the fallback). Feeds the live loupe.
 
 ## Status
 
@@ -75,7 +79,7 @@ This is primarily an **internal library** for the wlr-utils binaries; the public
 API is not yet stabilised and may change between minor versions. It is published
 so the tools can depend on it from crates.io.
 
-A lean always-on core (`wl`, `gl`, `clipboard`, `sink`, `stream`, `diff`, with `doctor`,
+A lean always-on core (`wl`, `gl`, `clipboard`, `sink`, `stream`, `sampler`, `diff`, with `doctor`,
 the typed `CaptureError` and `paths`) plus opt-in features. On by default: `gpu`, `toolkit`.
 
 - **`gpu`** — the zero-copy dma-buf *capture* path (pulls `gbm`); without it a pure-CPU

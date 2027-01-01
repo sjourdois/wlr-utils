@@ -26,7 +26,7 @@ use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState, FrameCallbackData, Region},
     delegate_dispatch2, delegate_registry,
     output::{OutputHandler, OutputState},
-    reexports::calloop::channel::{Channel, Event as ChannelEvent, channel},
+    reexports::calloop::channel::{Channel, Event as ChannelEvent, Sender, channel},
     reexports::calloop::generic::Generic,
     reexports::calloop::{EventLoop, Interest, LoopHandle, Mode, PostAction},
     reexports::calloop_wayland_source::WaylandSource,
@@ -70,8 +70,10 @@ use wayland_protocols::wp::tablet::zv2::client::{
 };
 use wlr_capture::keys::is_cancel;
 // Imported as a module: this file's own `Shape` is a drawn shape, not a cursor.
+use wlr_capture::loupe::Pixels as _;
 use wlr_capture::pointer::{Cursor, Pointer, Shape};
 use wlr_capture::render::Gpu;
+use wlr_capture::sampler::{self, Patch, Sampler};
 use wlr_capture::theme::{ApplyTheme, Theme};
 use wlr_capture::{capture, loupe, wl};
 
@@ -99,9 +101,6 @@ const PEN_STILL_EPS: f32 = 3.0;
 /// How long the status chip pulses to draw the eye when draw mode is entered on an
 /// empty canvas, and how many on/off blinks fit in that window.
 const FLASH_DURATION: Duration = Duration::from_millis(1500);
-/// How long the eyedropper waits for an output to show a frame without the palette
-/// before capturing it anyway: one that stopped composing never will.
-const PICK_WAIT: Duration = Duration::from_millis(250);
 const FLASH_CYCLES: f32 = 3.0;
 /// Repeated clicks within this radius (logical px) and gap re-pulse the chip — the user
 /// is likely jabbing at the same spot wondering why their app won't respond.
@@ -140,9 +139,13 @@ struct Surface {
     scale: u32,
     /// This output's frozen screenshot (freeze-frame), uploaded as an egui texture.
     frozen_tex: Option<egui::TextureHandle>,
-    /// The screen as captured for the eyedropper, and its texture: held still under the
-    /// loupe while a colour is picked, dropped when the pick ends.
-    pick_still: Option<(egui::TextureHandle, wl::CapturedImage)>,
+    /// The live pixels around the pointer while the eyedropper samples this output.
+    pick_patch: Option<Patch>,
+    /// Where the eyedropper's loupe was drawn in the last frames, newest first: a
+    /// capture may still show it there, so the loupe doesn't read those pixels.
+    loupe_drawn: [Option<egui::Rect>; 2],
+    /// The colour the loupe showed in the last frame: the one a click picks.
+    pick_shown: Option<[u8; 3]>,
     /// Set from committing a frame until its `wl_surface.frame` callback comes back.
     /// While it holds, the compositor has not consumed the last buffer — presenting
     /// again would block in `eglSwapBuffers` (the NVIDIA EGL platform waits there on
@@ -151,18 +154,6 @@ struct Surface {
     frame_pending: bool,
     /// A repaint that fell due while `frame_pending` held; replayed once it clears.
     needs_redraw: bool,
-    /// The eyedropper's progress on this output: a frame drawn since it started was
-    /// committed, then shown. The screen is captured once every output has shown one,
-    /// so the capture never holds what the eyedropper put away (the palette).
-    pick_frame: PickFrame,
-}
-
-/// See [`Surface::pick_frame`].
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum PickFrame {
-    Waiting,
-    Committed,
-    Shown,
 }
 
 impl Surface {
@@ -195,14 +186,11 @@ impl Surface {
         let (lx, ly) = (self.logical_x as f32, self.logical_y as f32);
         let frozen_tex = self.frozen_tex.as_ref();
         let size = egui::vec2(self.width as f32, self.height as f32);
-        let pick = self.pick_still.as_ref().map(|(tex, img)| {
-            let still = loupe::Still {
-                rgba: &img.rgba,
-                width: img.width as usize,
-                height: img.height as usize,
-                surface: size,
-            };
-            (tex, still)
+        let masked: Vec<egui::Rect> = self.loupe_drawn.iter().flatten().copied().collect();
+        let pick = self.pick_patch.as_ref().map(|patch| loupe::Live {
+            patch,
+            surface: size,
+            masked: &masked,
         });
         let Some(gpu) = self.gpu.as_mut() else {
             return;
@@ -211,19 +199,22 @@ impl Surface {
         // surface itself, so the request has to be queued to ride along with that commit.
         let wl_surface = self.layer.wl_surface().clone();
         wl_surface.frame(qh, FrameCallbackData(wl_surface.clone()));
+        let mut loupe = None;
         gpu.render(
             &self.egui_ctx,
             raw_input,
             self.scale as f32,
             (pw, ph),
             [0.0, 0.0, 0.0, 0.0], // transparent: the live screen shows through
-            |ui, _imp| paint(ui, lx, ly, frame, frozen_tex, pick),
+            |ui, _imp| loupe = paint(ui, lx, ly, frame, frozen_tex, pick.as_ref()),
         );
+        // A live loupe centres on its patch wherever the cursor is.
+        self.pick_shown = loupe
+            .and(pick.as_ref())
+            .and_then(|live| live.color_at(egui::Pos2::ZERO));
+        self.loupe_drawn = [loupe, self.loupe_drawn[0]];
         self.frame_pending = true;
         self.needs_redraw = false;
-        if frame.picking && self.pick_frame == PickFrame::Waiting {
-            self.pick_frame = PickFrame::Committed;
-        }
         self.layer.commit();
     }
 }
@@ -352,12 +343,7 @@ struct Frame<'a> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Pick {
     Off,
-    /// Waiting for every overlay to show a frame without the palette, then capturing.
-    Capturing {
-        from_palette: bool,
-        since: Instant,
-    },
-    /// The loupe follows the pointer over the captured screen; a click picks.
+    /// The loupe follows the pointer over the live screen; a click picks.
     On {
         from_palette: bool,
     },
@@ -444,6 +430,13 @@ struct State {
     show_palette: bool,
     /// The eyedropper (the `i` shortcut, or the palette's button).
     pick: Pick,
+    /// The eyedropper's live sampling of the output under the pointer, tagged with the
+    /// sampler's number so events from one already stopped are told apart.
+    sampler: Option<(wl_output::WlOutput, u64, Sampler)>,
+    /// Samplers started so far: the number the next one takes.
+    sampler_count: u64,
+    /// Where samplers send what they read, to wake the loop.
+    sampler_tx: Sender<(u64, sampler::Event)>,
     /// Colours picked off the screen, latest first.
     recent: Vec<Color>,
 
@@ -594,8 +587,9 @@ impl State {
             height: 0,
             scale: 1,
             frozen_tex: None,
-            pick_still: None,
-            pick_frame: PickFrame::Waiting,
+            pick_patch: None,
+            loupe_drawn: [None; 2],
+            pick_shown: None,
             frame_pending: false,
             needs_redraw: false,
         });
@@ -792,102 +786,116 @@ impl State {
         Ok(())
     }
 
-    /// Start the eyedropper. The palette closes first, and the screen is captured only
-    /// once every overlay has shown a frame without it ([`State::poll_pick`]).
+    /// Start the eyedropper: the palette closes, and the output under the pointer is
+    /// sampled live around it.
     fn begin_pick(&mut self) {
         if !self.capture_available {
             eprintln!("wlr-draw: {}", tr!("draw-capture-unavailable"));
             return;
         }
         self.cancel_gesture();
-        self.pick = Pick::Capturing {
+        self.pick = Pick::On {
             from_palette: self.show_palette,
-            since: Instant::now(),
         };
-        for s in &mut self.surfaces {
-            s.pick_frame = PickFrame::Waiting;
-        }
         self.show_palette = false;
         self.apply_cursor();
+        self.aim_pick();
         self.dirty = true;
     }
 
-    /// Capture the screen for a pending eyedropper, once every overlay has shown a frame
-    /// drawn since it started. Later frames don't matter — the pointer keeps the overlay
-    /// redrawing — so it never waits for them. An output that stopped composing never
-    /// shows its frame: past [`PICK_WAIT`] it is captured as it stands.
-    fn poll_pick(&mut self) {
-        let Pick::Capturing {
-            from_palette,
-            since,
-        } = self.pick
-        else {
+    /// Point the eyedropper's sampling at the pointer, switching to the output it is on.
+    fn aim_pick(&mut self) {
+        if self.pick == Pick::Off {
+            return;
+        }
+        let Some((gx, gy)) = self.pointer_pos else {
             return;
         };
-        if since.elapsed() < PICK_WAIT
-            && self
-                .surfaces
-                .iter()
-                .any(|s| s.pick_frame != PickFrame::Shown)
-        {
+        let Some(s) = self.surfaces.iter().find(|s| {
+            let (x, y) = (gx - s.logical_x as f64, gy - s.logical_y as f64);
+            (0.0..s.width as f64).contains(&x) && (0.0..s.height as f64).contains(&y)
+        }) else {
             return;
-        }
-        match self.capture_screen() {
-            Ok(stills) => {
-                for (i, img) in stills {
-                    let s = &mut self.surfaces[i];
-                    s.pick_still = Some((upload(&s.egui_ctx, "pick", &img), img));
+        };
+        let aim = (
+            ((gx - s.logical_x as f64) / s.width as f64) as f32,
+            ((gy - s.logical_y as f64) / s.height as f64) as f32,
+        );
+        if self.sampler.as_ref().is_none_or(|(o, ..)| *o != s.output) {
+            let output = s.output.clone();
+            self.stop_sampler();
+            let Some(name) = self.output_state.info(&output).and_then(|i| i.name) else {
+                return;
+            };
+            self.sampler_count += 1;
+            let (id, tx) = (self.sampler_count, self.sampler_tx.clone());
+            match Sampler::start(name, loupe::RADIUS, move |e| tx.send((id, e)).is_ok()) {
+                Ok(sampler) => self.sampler = Some((output, id, sampler)),
+                Err(e) => {
+                    eprintln!("wlr-draw: eyedropper capture failed: {e}");
+                    return;
                 }
-                self.pick = Pick::On { from_palette };
-            }
-            Err(e) => {
-                eprintln!("wlr-draw: eyedropper capture failed: {e}");
-                self.pick = Pick::Off;
             }
         }
-        self.apply_cursor();
-        self.dirty = true;
+        if let Some((.., sampler)) = &self.sampler {
+            sampler.aim(aim.0, aim.1);
+        }
     }
 
-    /// Leave the eyedropper, dropping its captures.
+    /// Stop sampling, and forget what was sampled.
+    fn stop_sampler(&mut self) {
+        self.sampler = None;
+        for s in &mut self.surfaces {
+            s.pick_patch = None;
+            s.loupe_drawn = [None; 2];
+            s.pick_shown = None;
+        }
+    }
+
+    /// What the eyedropper's sampler read: the pixels for the loupe, or its end.
+    fn on_sampler(&mut self, id: u64, event: sampler::Event) {
+        let Some((output, current, _)) = &self.sampler else {
+            return;
+        };
+        if id != *current {
+            return;
+        }
+        match event {
+            sampler::Event::Patch(patch) => {
+                if let Some(s) = self.surfaces.iter_mut().find(|s| s.output == *output) {
+                    s.pick_patch = Some(patch);
+                    self.dirty = true;
+                }
+            }
+            sampler::Event::Ended => {
+                eprintln!("wlr-draw: eyedropper capture ended");
+                self.end_pick();
+            }
+        }
+    }
+
+    /// Leave the eyedropper, stopping its sampling.
     fn end_pick(&mut self) {
         self.pick = Pick::Off;
-        for s in &mut self.surfaces {
-            s.pick_still = None;
-        }
+        self.stop_sampler();
         self.apply_cursor();
         self.dirty = true;
     }
 
     /// Esc on the eyedropper: back to the palette if it was opened from there.
     fn cancel_pick(&mut self) {
-        let back = matches!(
-            self.pick,
-            Pick::Capturing {
-                from_palette: true,
-                ..
-            } | Pick::On { from_palette: true }
-        );
+        let back = matches!(self.pick, Pick::On { from_palette: true });
         self.end_pick();
         self.show_palette = back;
     }
 
-    /// A click on the eyedropper: take the colour under the loupe's centre.
-    fn pick_at(&mut self, surface: &wl_surface::WlSurface, pos: (f64, f64)) {
+    /// A click on the eyedropper: take the colour the loupe outlines, as it shows it.
+    fn pick_at(&mut self, surface: &wl_surface::WlSurface) {
         let picked = self
             .surfaces
             .iter()
             .find(|s| s.layer.wl_surface() == surface)
-            .and_then(|s| {
-                let (_, img) = s.pick_still.as_ref()?;
-                loupe::Still {
-                    rgba: &img.rgba,
-                    width: img.width as usize,
-                    height: img.height as usize,
-                    surface: egui::vec2(s.width as f32, s.height as f32),
-                }
-                .color_at(egui::pos2(pos.0 as f32, pos.1 as f32))
-            });
+            .and_then(|s| s.pick_shown);
         let Some([r, g, b]) = picked else {
             return;
         };
@@ -1650,6 +1658,7 @@ pub fn run() -> anyhow::Result<()> {
     let keymap = Keymap::from_config(&mut config);
     config.report();
     let snap_on_dwell = keymap.snap_on_dwell;
+    let (sampler_tx, sampler_ch) = channel();
     let mut state = State {
         registry_state: RegistryState::new(&globals),
         seat_state: SeatState::new(&globals, &qh),
@@ -1697,6 +1706,9 @@ pub fn run() -> anyhow::Result<()> {
         show_help: false,
         show_palette: false,
         pick: Pick::Off,
+        sampler: None,
+        sampler_count: 0,
+        sampler_tx,
         recent: Vec::new(),
         pointer_pos: None,
         gesture: Gesture::None,
@@ -1757,6 +1769,12 @@ pub fn run() -> anyhow::Result<()> {
         }
     })
     .map_err(|e| anyhow::anyhow!("calloop channel source: {e}"))?;
+    lh.insert_source(sampler_ch, |event, _, state: &mut State| {
+        if let ChannelEvent::Msg((id, event)) = event {
+            state.on_sampler(id, event);
+        }
+    })
+    .map_err(|e| anyhow::anyhow!("calloop sampler source: {e}"))?;
 
     // SIGHUP reloads the configuration. The handler only writes a byte to this socket
     // pair, whichever thread the signal lands on; the reload itself runs on the loop.
@@ -1792,11 +1810,8 @@ pub fn run() -> anyhow::Result<()> {
 
     while !state.quit {
         // Tick fast enough to animate: while a freehand stroke is in flight (dwell to
-        // snap), the eyedropper waits on its capture, or the status chip is pulsing,
-        // even when no input events arrive.
-        let animating = matches!(state.gesture, Gesture::Pen(_))
-            || matches!(state.pick, Pick::Capturing { .. })
-            || state.flash_start.is_some();
+        // snap), or the status chip is pulsing, even when no input events arrive.
+        let animating = matches!(state.gesture, Gesture::Pen(_)) || state.flash_start.is_some();
         let timeout = if animating {
             Duration::from_millis(60)
         } else {
@@ -1811,7 +1826,6 @@ pub fn run() -> anyhow::Result<()> {
             state.dirty = false;
             state.redraw_all(&conn, &qh);
         }
-        state.poll_pick();
     }
 
     ipc::cleanup();
@@ -1846,26 +1860,14 @@ fn paint(
     ly: f32,
     frame: &Frame,
     frozen_tex: Option<&egui::TextureHandle>,
-    pick: Option<(&egui::TextureHandle, loupe::Still<'_>)>,
-) {
+    pick: Option<&loupe::Live<'_>>,
+) -> Option<egui::Rect> {
+    let mut loupe = None;
     egui::CentralPanel::default()
         .frame(egui::Frame::NONE)
         .show(ui, |ui| {
             let p = ui.painter();
             let off = egui::vec2(-lx, -ly);
-
-            // Eyedropper: the screen as captured, annotations and all, under the loupe.
-            if let Some((tex, still)) = pick {
-                p.image(tex.id(), ui.max_rect(), FULL_UV, egui::Color32::WHITE);
-                if let Some((gx, gy)) = frame.pointer {
-                    let cursor = egui::pos2(gx as f32 - lx, gy as f32 - ly);
-                    loupe::paint(p, frame.theme, still, cursor, &tr!("draw-pick-hint"));
-                }
-                if frame.show_help {
-                    paint_help(p, ui, frame);
-                }
-                return;
-            }
 
             // Freeze-frame: an opaque screenshot backdrop under everything, so the live
             // screen is held still while the annotations (and spotlight veil) sit on top.
@@ -1902,15 +1904,21 @@ fn paint(
 
             if frame.draw_mode {
                 paint_hud(p, ui, frame);
-                // Held back while the eyedropper captures, to stay out of the capture.
-                if frame.show_help && !frame.picking {
+                if frame.show_help {
                     paint_help(p, ui, frame);
                 }
                 if frame.show_palette {
                     paint_palette(p, ui, frame);
                 }
             }
+
+            // Eyedropper: the loupe over the live screen, annotations and all.
+            if let (Some(live), Some((gx, gy))) = (pick, frame.pointer) {
+                let cursor = egui::pos2(gx as f32 - lx, gy as f32 - ly);
+                loupe = loupe::paint(p, frame.theme, live, cursor, &tr!("draw-pick-hint"));
+            }
         });
+    loupe
 }
 
 /// Paint a finished element.
@@ -2915,9 +2923,6 @@ impl CompositorHandler for State {
             .find(|s| s.layer.wl_surface() == surface)
             .is_some_and(|s| {
                 s.frame_pending = false;
-                if s.pick_frame == PickFrame::Committed {
-                    s.pick_frame = PickFrame::Shown;
-                }
                 s.needs_redraw
             });
         if deferred {
@@ -3194,6 +3199,7 @@ impl PointerHandler for State {
                 PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
                     if let Some(g) = self.to_global(&e.surface, e.position) {
                         self.pointer_pos = Some(g);
+                        self.aim_pick();
                         if !matches!(self.gesture, Gesture::None) {
                             self.on_motion((g.0 as f32, g.1 as f32));
                         } else {
@@ -3216,7 +3222,7 @@ impl PointerHandler for State {
                     // The eyedropper and the colour popup eat the click instead of
                     // starting a stroke.
                     if self.pick != Pick::Off {
-                        self.pick_at(&e.surface, e.position);
+                        self.pick_at(&e.surface);
                     } else if self.show_palette {
                         self.palette_click(&e.surface, e.position);
                     } else if let Some(g) = self.to_global(&e.surface, e.position) {

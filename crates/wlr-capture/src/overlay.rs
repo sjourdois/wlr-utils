@@ -316,7 +316,7 @@ fn draw_point_overlay(
                 surface: egui::vec2(w, h),
             };
             let cursor = egui::pos2(gx as f32 - lx as f32, gy as f32 - ly as f32);
-            crate::loupe::paint(p, t, still, cursor, hint);
+            crate::loupe::paint(p, t, &still, cursor, hint);
         });
 }
 

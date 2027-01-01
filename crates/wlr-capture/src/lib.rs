@@ -10,6 +10,8 @@
 //!   with GPU dma-buf readback under the default path.
 //! - [`stream`]: the shared live-capture session driver (arm/poll/reopen/give-up),
 //!   used by the mirror, recorder and change monitor.
+//! - [`sampler`]: the pixels around a point of one output, live, for a colour
+//!   picker's loupe.
 //! - [`diff`]: a frame-difference metric for change detection.
 //!
 //! Behind the `compose` feature (resamples with `image`):
@@ -89,6 +91,7 @@ pub mod error;
 pub mod gl;
 pub use error::CaptureError;
 pub mod paths;
+pub mod sampler;
 pub mod sink;
 pub mod stream;
 pub mod wl;

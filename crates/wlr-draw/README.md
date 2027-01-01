@@ -61,8 +61,10 @@ for want of a capture protocol. Not on GNOME. Details in
 [COMPATIBILITY.md](../../COMPATIBILITY.md).
 
 - **GL stack** — `libegl1` at runtime; the overlay renders through EGL/GLES. The
-  freeze-frame capture goes through shared memory, so `--no-gpu` (or `WLR_NO_GPU=1`)
-  changes nothing here — it is accepted for consistency with the other tools.
+  eyedropper's loupe streams the output as dma-bufs (`gpu` feature, on by default,
+  links `libgbm`) and reads only the pixels around the pointer off the GPU; `--no-gpu`
+  (or `WLR_NO_GPU=1`) streams through shared memory instead, at a higher CPU cost.
+  Freeze-frame and save always capture through shared memory.
 - **Compositor** — one advertising `wlr-layer-shell` (sway, Hyprland, niri, …)
   for the always-on-top overlay, whose layer is named `wlr-draw` for
   [compositor rules](../../README.md#compositor-rules). Plain annotation needs only that,
@@ -254,7 +256,8 @@ reported. The on-screen `h` legend and the tray's Shortcuts menu follow your bin
 - **Eyedropper** — press `i`, or the eyedropper button in the palette, to pick the stroke
   colour off the screen with the same loupe as `wlr-peek color`: the cursor turns into
   your cursor theme's eyedropper (a crosshair if the theme has none) and the status chip
-  says how to pick. Click picks and keeps the current tool, `Esc` cancels (back to the
+  says how to pick. The loupe follows the live screen, annotations included: a video or
+  an animation keeps moving in it, and a click takes the colour it shows. Click picks and keeps the current tool, `Esc` cancels (back to the
   palette if you came from it), `h` still shows the help. Picked colours gather in the
   palette's **Recent** row.
 - **Text size follows the stroke width** — `+`/`-` size both the strokes and the next

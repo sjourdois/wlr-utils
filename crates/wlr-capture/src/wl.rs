@@ -1270,6 +1270,33 @@ impl Client {
         self.harvest_sessions()
     }
 
+    /// Like [`Client::poll`], but come back as soon as a session has a frame ready, was
+    /// stopped or had a frame fail, instead of waiting out `budget`: for a consumer
+    /// that reacts to each frame rather than pacing itself by rounds.
+    pub fn poll_ready(&mut self, budget: Duration) -> (Vec<(SessionId, Frame)>, Vec<SessionId>) {
+        let deadline = Instant::now() + budget;
+        let interrupt = self.interrupt.clone();
+        loop {
+            self.arm_sessions();
+            match self.dispatch_once(deadline, interrupt.as_deref()) {
+                Ok(Wait::Events) if !self.any_session_settled() => continue,
+                _ => break,
+            }
+        }
+        self.harvest_sessions()
+    }
+
+    /// Whether an open session has something for [`Client::harvest_sessions`]: a ready
+    /// frame, a failed one, or a stop.
+    fn any_session_settled(&self) -> bool {
+        self.open.keys().any(|id| {
+            self.state
+                .sessions
+                .get(id)
+                .is_some_and(|d| d.ready || d.stopped || d.frame_failed.is_some())
+        })
+    }
+
     /// Arm every idle session, and hand a buffer to every screencopy frame that has
     /// announced its constraints. Idempotent: a session with a capture already in
     /// flight is left alone.

@@ -222,12 +222,35 @@ impl GpuReadback {
     /// forced opaque: captures are opaque and XRGB dma-bufs leave the X byte
     /// undefined (mirrors the shm path's handling of alpha-less formats).
     pub fn readback(&mut self, frame: wl::DmabufFrame) -> Result<wl::CapturedImage> {
+        let (w, h) = (frame.width, frame.height);
+        let rgba = self.readback_region(&frame, 0, 0, w, h)?;
+        Ok(wl::CapturedImage {
+            width: w,
+            height: h,
+            rgba,
+        })
+    }
+
+    /// Read the `w`×`h` rectangle at (`x`, `y`) of `frame`'s dma-buf back to RGBA8, row
+    /// by row from the top, alpha forced opaque as in [`Self::readback`]. The rectangle
+    /// must lie within the frame. Reading a few pixels this way costs an import and a
+    /// tiny transfer, not the whole buffer.
+    pub fn readback_region(
+        &mut self,
+        frame: &wl::DmabufFrame,
+        x: u32,
+        y: u32,
+        w: u32,
+        h: u32,
+    ) -> Result<Vec<u8>> {
         let egl = self
             .dmabuf_egl
             .context("EGL dma-buf import unavailable (driver)")?;
-        let (w, h) = (frame.width, frame.height);
         if w == 0 || h == 0 {
             return Err(CaptureError::msg("zero-sized readback"));
+        }
+        if x + w > frame.width || y + h > frame.height {
+            return Err(CaptureError::msg("readback outside the frame"));
         }
 
         self.egl
@@ -239,7 +262,7 @@ impl GpuReadback {
             )
             .context("eglMakeCurrent")?;
 
-        let attribs = dmabuf_image_attribs(&frame, egl.modifiers);
+        let attribs = dmabuf_image_attribs(frame, egl.modifiers);
         let image = unsafe {
             (egl.create_image)(
                 egl.display,
@@ -255,29 +278,24 @@ impl GpuReadback {
 
         // Import → bind to a texture → attach to an FBO → glReadPixels. Always
         // destroy the EGLImage afterwards, success or not.
-        let read = self.read_image_to_rgba(&egl, image, w, h);
+        let read = self.read_image_to_rgba(&egl, image, (x, y, w, h));
         unsafe { (egl.destroy_image)(egl.display, image) };
         let mut rgba = read?;
 
         for px in rgba.as_chunks_mut::<4>().0 {
             px[3] = 255;
         }
-        Ok(wl::CapturedImage {
-            width: w,
-            height: h,
-            rgba,
-        })
+        Ok(rgba)
     }
 
     /// Bind `image` to a fresh texture + FBO and read it back, cleaning up the GL
-    /// objects before returning. Split out so [`Self::readback`] can destroy the
+    /// objects before returning. Split out so [`Self::readback_region`] can destroy the
     /// EGLImage on every path.
     fn read_image_to_rgba(
         &self,
         egl: &DmabufEgl,
         image: EglImage,
-        w: u32,
-        h: u32,
+        (x, y, w, h): (u32, u32, u32, u32),
     ) -> Result<Vec<u8>> {
         use glow::HasContext as _;
         unsafe {
@@ -305,8 +323,8 @@ impl GpuReadback {
             let result = if status == glow::FRAMEBUFFER_COMPLETE {
                 let mut buf = vec![0u8; w as usize * h as usize * 4];
                 self.gl.read_pixels(
-                    0,
-                    0,
+                    x as i32,
+                    y as i32,
                     w as i32,
                     h as i32,
                     glow::RGBA,

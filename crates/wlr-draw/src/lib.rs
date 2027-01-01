@@ -31,8 +31,8 @@ control socket — bind them to compositor keys (e.g. sway `bindsym $mod+p exec 
 toggle`)."
 )]
 struct Cli {
-    /// Accepted for consistency with the other tools: wlr-draw's freeze-frame and save
-    /// always capture through shared memory, so it changes nothing here.
+    /// Stream the eyedropper's loupe through shared memory instead of dma-bufs.
+    /// Freeze-frame and save always capture through shared memory.
     #[arg(long, global = true)]
     no_gpu: bool,
     #[command(subcommand)]

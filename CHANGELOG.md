@@ -9,7 +9,8 @@ All notable changes to this project are documented here. The format is based on
 ### Added
 
 - wlr-draw: an eyedropper (`i`, or the palette's button) picks the stroke colour off the
-  screen with wlr-peek's loupe; picked colours fill a Recent row in the palette (#30).
+  screen with wlr-peek's loupe, live over the screen as it changes; picked colours fill a
+  Recent row in the palette (#30).
 - wlr-draw and `wlr-peek color`: the cursor theme's eyedropper cursor while picking a
   colour.
 
